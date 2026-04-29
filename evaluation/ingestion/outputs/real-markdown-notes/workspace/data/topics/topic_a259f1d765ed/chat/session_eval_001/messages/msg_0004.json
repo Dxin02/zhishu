@@ -1,0 +1,6 @@
+{
+  "role": "assistant",
+  "content": "【FAKE】基于当前证据：\n\n知枢\n\n知枢是一个面向资料摄入、知识库检索、多轮精读、主题记忆与学习陪伴的 Agent 应用。\n\n知枢 > 第一版目标\n\n- 支持 Markdown、PDF、网页正文资料摄入。 - 统一生成结构化文档、Markdown 视图、chunks 与检索索引。 - 基于 FastAPI 提供清晰的资料、检索、对话、记忆和报告 API。",
+  "created_at": "2026-04-28T11:14:04.380823+00:00",
+  "metadata": {}
+}

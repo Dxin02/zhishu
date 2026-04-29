@@ -1,0 +1,20 @@
+{
+  "module": "ingest",
+  "run_dir": "/home/wdx/Project/zhishu/evaluation/runs/20260428-192639-comment-check",
+  "workspace_dir": "/home/wdx/Project/zhishu/evaluation/runs/20260428-192639-comment-check/workspace",
+  "topic_id": "topic_7e4624a0a874",
+  "source_id": "src_2d0b79d144bd",
+  "job_id": "job_4d570330c3ed",
+  "job_stage": "chunked",
+  "source_status": "completed",
+  "source_type": "markdown",
+  "title": "注释验收样例",
+  "input": "/home/wdx/Project/zhishu/tests/fixtures/ingestion/real_notes.md",
+  "artifacts": {
+    "source_json": "/home/wdx/Project/zhishu/evaluation/runs/20260428-192639-comment-check/workspace/data/sources/src_2d0b79d144bd/source.json",
+    "document_md": "/home/wdx/Project/zhishu/evaluation/runs/20260428-192639-comment-check/workspace/data/sources/src_2d0b79d144bd/document.md",
+    "blocks_jsonl": "/home/wdx/Project/zhishu/evaluation/runs/20260428-192639-comment-check/workspace/data/sources/src_2d0b79d144bd/blocks.jsonl",
+    "chunks_jsonl": "/home/wdx/Project/zhishu/evaluation/runs/20260428-192639-comment-check/workspace/data/sources/src_2d0b79d144bd/chunks.jsonl"
+  },
+  "log": "/home/wdx/Project/zhishu/evaluation/runs/20260428-192639-comment-check/inspect.log"
+}

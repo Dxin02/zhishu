@@ -1,0 +1,45 @@
+{
+  "topic_id": "topic_a259f1d765ed",
+  "session_id": "session_eval_001",
+  "query": "为什么它需要长期记忆？",
+  "rewritten_query": "为什么它需要长期记忆？",
+  "answer": "【FAKE】基于当前证据：\n\n知枢\n\n知枢是一个面向资料摄入、知识库检索、多轮精读、主题记忆与学习陪伴的 Agent 应用。\n\n知枢 > 第一版目标\n\n- 支持 Markdown、PDF、网页正文资料摄入。 - 统一生成结构化文档、Markdown 视图、chunks 与检索索引。 - 基于 FastAPI 提供清晰的资料、检索、对话、记忆和报告 API。",
+  "grounded": true,
+  "citations": [
+    {
+      "source_id": "src_d283ab9fec84",
+      "chunk_id": "chunk_src_d283ab9fec84_001",
+      "title": "知枢 README 片段",
+      "section_path": [
+        "知枢"
+      ],
+      "citation_anchor": "b0002",
+      "snippet": "知枢\n\n知枢是一个面向资料摄入、知识库检索、多轮精读、主题记忆与学习陪伴的 Agent 应用。",
+      "score": 0.3086
+    },
+    {
+      "source_id": "src_d283ab9fec84",
+      "chunk_id": "chunk_src_d283ab9fec84_002",
+      "title": "知枢 README 片段",
+      "section_path": [
+        "知枢",
+        "第一版目标"
+      ],
+      "citation_anchor": "b0004",
+      "snippet": "知枢 > 第一版目标\n\n- 支持 Markdown、PDF、网页正文资料摄入。 - 统一生成结构化文档、Markdown 视图、chunks 与检索索引。 - 基于 FastAPI 提供清晰的资料、检索、对话、记忆和报告 API。",
+      "score": 0.2408
+    }
+  ],
+  "retrieval": {
+    "mode": "local_lexical_preview",
+    "indexed_source_count": 1,
+    "indexed_chunk_count": 3,
+    "dense_hit_count": 0,
+    "sparse_hit_count": 2,
+    "reranked_hit_count": 2,
+    "used_hit_count": 2
+  },
+  "turn_id": "turn_02",
+  "notes": "应继续围绕资料内容回答",
+  "llm_mode": "fake"
+}

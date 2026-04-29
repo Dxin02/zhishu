@@ -1,0 +1,14 @@
+{
+  "case_name": "real-markdown-chat",
+  "module": "chat",
+  "created_at": "2026-04-28T19:14:04.381113",
+  "case_path": "/home/wdx/Project/zhishu/evaluation/chat/cases/real_markdown_chat.json",
+  "ingestion_manifest": "/home/wdx/Project/zhishu/evaluation/ingestion/outputs/real-markdown-notes/manifest.json",
+  "workspace_dir": "/home/wdx/Project/zhishu/evaluation/ingestion/outputs/real-markdown-notes/workspace",
+  "topic_id": "topic_a259f1d765ed",
+  "turn_paths": [
+    "/home/wdx/Project/zhishu/evaluation/chat/outputs/real-markdown-chat/turns/session_eval_001--turn_01.json",
+    "/home/wdx/Project/zhishu/evaluation/chat/outputs/real-markdown-chat/turns/session_eval_001--turn_02.json"
+  ],
+  "judgement_path": "/home/wdx/Project/zhishu/evaluation/chat/outputs/real-markdown-chat/judgement.md"
+}

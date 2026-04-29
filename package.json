@@ -1,0 +1,13 @@
+{
+  "name": "zhishu",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "web:dev": "npm --workspace apps/web run dev",
+    "web:build": "npm --workspace apps/web run build",
+    "web:test": "npm --workspace apps/web run test -- --run"
+  },
+  "workspaces": [
+    "apps/web"
+  ]
+}

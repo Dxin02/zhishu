@@ -1,0 +1,11 @@
+.artifacts/runs/**
+!.artifacts/README.md
+.pytest_cache/
+.ruff_cache/
+__pycache__/
+node_modules/
+dist/
+*.egg-info/
+mineru_output/
+.env
+*.tsbuildinfo

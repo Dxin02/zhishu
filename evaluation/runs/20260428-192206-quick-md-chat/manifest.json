@@ -1,0 +1,21 @@
+{
+  "module": "chat",
+  "run_dir": "/home/wdx/Project/zhishu/evaluation/runs/20260428-192206-quick-md-chat",
+  "workspace_dir": "/home/wdx/Project/zhishu/evaluation/runs/20260428-192059-quick-md-ingest/workspace",
+  "topic_id": "topic_c63d557e2bce",
+  "ingest_manifest": "/home/wdx/Project/zhishu/evaluation/runs/20260428-192059-quick-md-ingest/manifest.json",
+  "mode": "lexical",
+  "llm": "fake",
+  "session_id": "eval_chat_session",
+  "turns": [
+    {
+      "query": "知枢第一版目标是什么？",
+      "path": "/home/wdx/Project/zhishu/evaluation/runs/20260428-192206-quick-md-chat/turn-01.json"
+    },
+    {
+      "query": "为什么需要长期记忆和多轮会话？",
+      "path": "/home/wdx/Project/zhishu/evaluation/runs/20260428-192206-quick-md-chat/turn-02.json"
+    }
+  ],
+  "log": "/home/wdx/Project/zhishu/evaluation/runs/20260428-192206-quick-md-chat/inspect.log"
+}

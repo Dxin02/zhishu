@@ -1,0 +1,54 @@
+{
+  "topic_id": "topic_c63d557e2bce",
+  "session_id": "eval_chat_session",
+  "query": "知枢第一版目标是什么？",
+  "rewritten_query": "知枢第一版目标是什么？",
+  "answer": "【FAKE】\n\n知枢 > 第一版目标\n\n- 支持 Markdown、PDF、网页正文资料摄入。 - 统一生成结构化文档、Markdown 视图、chunks 与检索索引。 - 基于 FastAPI 提供清晰的资料、检索、对话、记忆和报告 API。\n\n知枢\n\n知枢是一个面向资料摄入、知识库检索、多轮精读、主题记忆与学习陪伴的 Agent 应用。",
+  "grounded": true,
+  "citations": [
+    {
+      "source_id": "src_77455080ddd7",
+      "chunk_id": "chunk_src_77455080ddd7_002",
+      "title": "知枢 README 片段",
+      "section_path": [
+        "知枢",
+        "第一版目标"
+      ],
+      "citation_anchor": "b0004",
+      "snippet": "知枢 > 第一版目标\n\n- 支持 Markdown、PDF、网页正文资料摄入。 - 统一生成结构化文档、Markdown 视图、chunks 与检索索引。 - 基于 FastAPI 提供清晰的资料、检索、对话、记忆和报告 API。",
+      "score": 2.0466
+    },
+    {
+      "source_id": "src_77455080ddd7",
+      "chunk_id": "chunk_src_77455080ddd7_001",
+      "title": "知枢 README 片段",
+      "section_path": [
+        "知枢"
+      ],
+      "citation_anchor": "b0002",
+      "snippet": "知枢\n\n知枢是一个面向资料摄入、知识库检索、多轮精读、主题记忆与学习陪伴的 Agent 应用。",
+      "score": 1.6973
+    },
+    {
+      "source_id": "src_77455080ddd7",
+      "chunk_id": "chunk_src_77455080ddd7_003",
+      "title": "知枢 README 片段",
+      "section_path": [
+        "知枢",
+        "非目标"
+      ],
+      "citation_anchor": "b0006",
+      "snippet": "知枢 > 非目标\n\n- 不做通用机器人框架。 - 不做多 channel 平台。 - 不实现 shell、cron、subagent、MCP 等通用 Agent 工具。",
+      "score": 1.525
+    }
+  ],
+  "retrieval": {
+    "mode": "local_lexical_preview",
+    "indexed_source_count": 1,
+    "indexed_chunk_count": 3,
+    "dense_hit_count": 0,
+    "sparse_hit_count": 3,
+    "reranked_hit_count": 3,
+    "used_hit_count": 3
+  }
+}

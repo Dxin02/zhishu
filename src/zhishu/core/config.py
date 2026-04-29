@@ -1,0 +1,42 @@
+from functools import lru_cache
+from pathlib import Path
+
+from dotenv import load_dotenv
+from pydantic import field_validator
+from pydantic_settings import BaseSettings, SettingsConfigDict
+
+# 统一在配置层加载 .env，避免部分模块走 Pydantic，部分模块直接读 os.environ 时出现分裂。
+load_dotenv()
+
+
+class Settings(BaseSettings):
+    model_config = SettingsConfigDict(env_file=".env", env_prefix="ZHISHU_", extra="ignore")
+
+    env: str = "development"
+    workspace: Path = Path(".zhishu")
+    api_host: str = "127.0.0.1"
+    api_port: int = 8000
+    cors_origins: list[str] = [
+        "http://127.0.0.1:5173",
+        "http://localhost:5173",
+        "http://127.0.0.1:4173",
+        "http://localhost:4173",
+    ]
+    llm_provider: str = "openai"
+    embedding_provider: str = "openai"
+    embedding_model: str = "text-embedding-3-small"
+    vectorstore: str = "milvus"
+    milvus_uri: str = ".zhishu/milvus_lite.db"
+    mineru_mode: str = "precise_preferred"
+
+    @field_validator("cors_origins", mode="before")
+    @classmethod
+    def _parse_cors_origins(cls, value):
+        if isinstance(value, str):
+            return [item.strip() for item in value.split(",") if item.strip()]
+        return value
+
+
+@lru_cache
+def get_settings() -> Settings:
+    return Settings()

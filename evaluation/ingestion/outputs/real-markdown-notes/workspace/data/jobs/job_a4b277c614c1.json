@@ -1,0 +1,14 @@
+{
+  "job_id": "job_a4b277c614c1",
+  "source_id": "src_d283ab9fec84",
+  "topic_id": "topic_a259f1d765ed",
+  "stage": "chunked",
+  "last_error": null,
+  "requested_parse_mode": "precise_preferred",
+  "actual_parse_mode": null,
+  "selected_provider_key_id": null,
+  "provider_attempts": [],
+  "fallback_required": false,
+  "fallback_reason": null,
+  "quota_snapshot": {}
+}
