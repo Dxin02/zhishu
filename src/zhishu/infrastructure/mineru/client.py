@@ -525,7 +525,7 @@ def build_local_mineru_service_parser_from_env(
     base_url = (
         source.get("ZHISHU_MINERU_LOCAL_SERVICE_URL")
         or source.get("MINERU_LOCAL_SERVICE_URL")
-        or "http://127.0.0.1:8000"
+        or "http://127.0.0.1:8001"
     )
     backend = source.get("ZHISHU_MINERU_LOCAL_BACKEND", "hybrid-auto-engine")
     raw_lang_list = source.get("ZHISHU_MINERU_LOCAL_LANG_LIST", "")

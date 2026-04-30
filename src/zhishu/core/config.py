@@ -28,7 +28,7 @@ class Settings(BaseSettings):
     vectorstore: str = "milvus"
     milvus_uri: str = ".zhishu/milvus_lite.db"
     pdf_parser_backend: str = "mineru_local_service"
-    mineru_local_service_url: str = "http://127.0.0.1:8000"
+    mineru_local_service_url: str = "http://127.0.0.1:8001"
     mineru_local_backend: str = "hybrid-auto-engine"
     mineru_local_lang_list: str = ""
     mineru_api_base_url: str = "https://mineru.net"

@@ -85,7 +85,7 @@ npm run web:dev
 
 ```bash
 ZHISHU_PDF_PARSER_BACKEND=mineru_local_service
-ZHISHU_MINERU_LOCAL_SERVICE_URL=http://127.0.0.1:8000
+ZHISHU_MINERU_LOCAL_SERVICE_URL=http://127.0.0.1:8001
 ZHISHU_MINERU_LOCAL_BACKEND=hybrid-auto-engine
 ZHISHU_MINERU_LOCAL_LANG_LIST=
 ```
@@ -100,15 +100,17 @@ env -u HTTP_PROXY -u HTTPS_PROXY -u ALL_PROXY \
   MINERU_DEVICE_MODE=cuda \
   mineru-api \
   --host 127.0.0.1 \
-  --port 8000 \
+  --port 8001 \
   --enable-vlm-preload true
 ```
 
 说明：
 
 - 本地模式默认是知枢的首选路径。
+- 默认把 `mineru-api` 放在 `127.0.0.1:8001`，避免和知枢自己的 `127.0.0.1:8000` API 端口冲突。
 - 如果你在容器或沙箱内运行知枢，但 GPU 只在宿主机可见，应把 `mineru-api` 运行在宿主机，再让知枢通过 HTTP 调用。
-- 如果本地服务不可达，知枢会返回明确错误，提示你检查 `http://127.0.0.1:8000/health`，或者显式切到云端模式。
+- 如果你已经按自己的方式把 `mineru-api` 跑在别的地址，例如 `http://127.0.0.1:8000`，只需要覆盖 `ZHISHU_MINERU_LOCAL_SERVICE_URL`。
+- 如果本地服务不可达，知枢会返回明确错误，提示你检查对应的 `.../health`，或者显式切到云端模式。
 
 ### 云端模式
 
