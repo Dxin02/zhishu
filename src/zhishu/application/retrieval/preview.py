@@ -7,7 +7,7 @@ from collections import Counter
 from dataclasses import asdict
 from typing import Any, Literal, Protocol
 
-from zhishu.application.retrieval.query_processing import analyze_query
+from zhishu.application.retrieval.query_processing import analyze_query, rerank_candidates
 from zhishu.domain.chunks import Chunk
 from zhishu.infrastructure.embeddings import EmbeddingProvider
 from zhishu.infrastructure.storage.file_store import FileStore
@@ -221,6 +221,11 @@ def _preview_milvus_retrieval(
         )
         for hit in dense_raw
     ]
+    dense_candidates = [
+        candidate
+        for candidate in dense_candidates
+        if candidate.get("chunk_id") in chunk_by_id and _is_primary_retrieval_payload(candidate)
+    ]
     dense_by_id = {candidate["chunk_id"]: candidate for candidate in dense_candidates}
     sparse_candidates = _build_local_sparse_candidates(
         query_tokens=query_tokens,
@@ -243,7 +248,12 @@ def _preview_milvus_retrieval(
         for candidate in fused_candidates
         if float(candidate.get("score", 0.0) or 0.0) >= DEFAULT_SIMILARITY_THRESHOLD
     ]
-    page_candidates = filtered_candidates[:top_k]
+    reranked_candidates = rerank_candidates(
+        query=rewritten_query,
+        query_keywords=query_tokens,
+        candidates=filtered_candidates,
+    )
+    page_candidates = reranked_candidates[:top_k]
     expanded_candidates = _expand_parent_hits(page_candidates, parent_by_id=parent_by_id)
     reranked_candidates = expanded_candidates[:top_k]
 
@@ -293,6 +303,7 @@ def _preview_milvus_retrieval(
                 "sparse_candidates": sparse_candidates[:20],
                 "fused_candidates": fused_candidates[:20],
                 "filtered_candidates": filtered_candidates[:20],
+                "reranked_candidates": reranked_candidates[:20],
                 "page_candidates": page_candidates[:20],
                 "parent_child_expansions": [
                     {
@@ -354,7 +365,11 @@ def _filtered_chunks(
             continue
         if tags and not set(source.tags).intersection(tags):
             continue
-        chunks.extend(_searchable_chunks(store.get_chunks(source.source_id)))
+        chunks.extend(
+            chunk
+            for chunk in _searchable_chunks(store.get_chunks(source.source_id))
+            if _is_primary_retrieval_chunk(chunk)
+        )
     return chunks
 
 
@@ -379,6 +394,19 @@ def _parent_chunks_by_id(
 
 def _searchable_chunks(chunks: list[Chunk]) -> list[Chunk]:
     return [chunk for chunk in chunks if int(chunk.available_int) == 1]
+
+
+def _is_primary_retrieval_chunk(chunk: Chunk) -> bool:
+    doc_type = str(chunk.metadata.get("doc_type", "") or "").strip().lower()
+    return doc_type not in {"image", "table"}
+
+
+def _is_primary_retrieval_payload(payload: dict[str, Any]) -> bool:
+    metadata = payload.get("metadata")
+    if not isinstance(metadata, dict):
+        return True
+    doc_type = str(metadata.get("doc_type", "") or "").strip().lower()
+    return doc_type not in {"image", "table"}
 
 
 def _filtered_sources(
@@ -671,6 +699,9 @@ def _expand_parent_hits(
             else str(first.get("metadata", {}).get("mom_with_weight", "") or first.get("text", ""))
         )
         score = sum(float(item.get("score", 0.0) or 0.0) for item in children) / len(children)
+        rerank_score = sum(
+            float(item.get("rerank_score", item.get("score", 0.0)) or 0.0) for item in children
+        ) / len(children)
         term_similarity = (
             sum(float(item.get("term_similarity", 0.0) or 0.0) for item in children) / len(children)
         )
@@ -693,13 +724,20 @@ def _expand_parent_hits(
                 "mom_id": "",
                 "score": score,
                 "similarity": score,
+                "rerank_score": rerank_score,
                 "term_similarity": term_similarity,
                 "vector_similarity": vector_similarity,
                 "source_child_ids": [item["chunk_id"] for item in children],
                 "expanded_from_children": True,
             }
         )
-    expanded.sort(key=lambda item: float(item.get("score", 0.0) or 0.0), reverse=True)
+    expanded.sort(
+        key=lambda item: (
+            float(item.get("rerank_score", item.get("score", 0.0)) or 0.0),
+            float(item.get("score", 0.0) or 0.0),
+        ),
+        reverse=True,
+    )
     return expanded
 
 

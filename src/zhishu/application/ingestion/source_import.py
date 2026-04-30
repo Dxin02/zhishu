@@ -13,9 +13,14 @@ from zhishu.application.ingestion.states import (
     transition_job,
 )
 from zhishu.application.ingestion.web import normalize_web_html
+from zhishu.core.config import Settings
 from zhishu.core.ids import new_id
 from zhishu.domain.jobs import IngestJob, IngestParseMode, IngestStage
 from zhishu.domain.sources import Source, SourceStatus, SourceType
+from zhishu.infrastructure.mineru.client import (
+    build_local_mineru_service_parser_from_env,
+    build_mineru_parser_from_env,
+)
 from zhishu.infrastructure.ragflow.deepdoc_parser import build_ragflow_deepdoc_parser_from_env
 from zhishu.infrastructure.storage.file_store import FileStore
 
@@ -145,6 +150,24 @@ def _run_import(
 
 
 def build_pdf_parser_from_env():
+    settings = Settings()
+    backend = settings.pdf_parser_backend.strip().lower()
+    if backend == "mineru_local_service":
+        return build_local_mineru_service_parser_from_env(
+            {
+                "ZHISHU_MINERU_LOCAL_SERVICE_URL": settings.mineru_local_service_url,
+                "ZHISHU_MINERU_LOCAL_BACKEND": settings.mineru_local_backend,
+                "ZHISHU_MINERU_LOCAL_LANG_LIST": settings.mineru_local_lang_list,
+            }
+        )
+    if backend == "mineru_cloud_api":
+        return build_mineru_parser_from_env(
+            {
+                "ZHISHU_MINERU_API_BASE_URL": settings.mineru_api_base_url,
+                "ZHISHU_MINERU_API_TOKEN": settings.mineru_api_token,
+                "ZHISHU_MINERU_FORCE_LIGHTWEIGHT": settings.mineru_force_lightweight,
+            }
+        )
     return build_ragflow_deepdoc_parser_from_env()
 
 

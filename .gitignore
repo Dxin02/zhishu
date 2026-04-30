@@ -1,11 +1,48 @@
-.artifacts/runs/**
+# Local workbench and runtime state
+.artifacts/
 !.artifacts/README.md
+.codex/
+.zhishu/
+output/
+docs/
+tests/
+testing/
+evaluation/
+AGENTS.md
+scripts/evaluate_real_pdf_case.py
+scripts/run_real_pdf_ingest.py
+evaluation/**/outputs/
+evaluation/runs/
+
+# Root-level local asset aliases
+/*.pdf
+
+# Python
+__pycache__/
+*.py[cod]
+*.pyo
+*.egg-info/
 .pytest_cache/
 .ruff_cache/
-__pycache__/
+.mypy_cache/
+.coverage
+coverage.xml
+htmlcov/
+.venv/
+venv/
+
+# Frontend / Node
 node_modules/
 dist/
-*.egg-info/
-mineru_output/
-.env
+coverage/
 *.tsbuildinfo
+*.test.ts
+*.spec.ts
+
+# Environment
+.env
+.env.local
+
+# Logs and temp outputs
+*.log
+mineru_output/

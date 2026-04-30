@@ -27,6 +27,13 @@ class Settings(BaseSettings):
     embedding_model: str = "text-embedding-3-small"
     vectorstore: str = "milvus"
     milvus_uri: str = ".zhishu/milvus_lite.db"
+    pdf_parser_backend: str = "mineru_local_service"
+    mineru_local_service_url: str = "http://127.0.0.1:8000"
+    mineru_local_backend: str = "hybrid-auto-engine"
+    mineru_local_lang_list: str = ""
+    mineru_api_base_url: str = "https://mineru.net"
+    mineru_api_token: str = ""
+    mineru_force_lightweight: str = ""
     mineru_mode: str = "precise_preferred"
 
     @field_validator("cors_origins", mode="before")

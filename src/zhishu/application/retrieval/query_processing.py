@@ -57,14 +57,22 @@ def rerank_candidates(
         )
         keyword_hits = sum(1 for keyword in query_keywords if keyword and keyword in lowered_text)
         exact_bonus = 0.12 if lowered_query and lowered_query in lowered_text else 0.0
-        path_bonus = 0.03 * max(len(candidate.get("section_path", [])), 0)
+        path_bonus = _path_bonus(
+            query=query,
+            section_path=candidate.get("section_path", []),
+        )
         child_bonus = 0.02 * max(len(candidate.get("source_child_ids", [])) - 1, 0)
+        section_prior = _section_prior(
+            query=query,
+            section_path=candidate.get("section_path", []),
+        )
         rerank_score = (
             float(candidate.get("score", 0.0) or 0.0)
             + query_match * 0.35
             + exact_bonus
             + child_bonus
             + path_bonus
+            + section_prior
             + min(keyword_hits, 6) * 0.015
             - rank * 0.0001
         )
@@ -76,6 +84,7 @@ def rerank_candidates(
             "exact_match_bonus": round(exact_bonus, 4),
             "path_bonus": round(path_bonus, 4),
             "child_bonus": round(child_bonus, 4),
+            "section_prior": round(section_prior, 4),
         }
         reranked.append(payload)
     reranked.sort(
@@ -183,3 +192,65 @@ def _add_weight(target: OrderedDict[str, float], token: str, weight: float) -> N
     if not token:
         return
     target[token] = max(target.get(token, 0.0), weight)
+
+
+def _section_prior(*, query: str, section_path: list[str] | Any) -> float:
+    if not _is_explanatory_query(query):
+        return 0.0
+    joined = " ".join(str(item) for item in section_path or []).lower()
+    if not joined:
+        return 0.0
+
+    bonus = 0.0
+    if _is_problem_query(query):
+        if any(token in joined for token in ("abstract", "introduction", "background", "motivation", "overview")):
+            bonus += 0.18
+        if "conclusion" in joined:
+            bonus += 0.04
+    elif any(token in joined for token in ("abstract", "introduction", "conclusion", "overview")):
+        bonus += 0.14
+    if any(token in joined for token in ("references", "acknowledgements", "appendix")):
+        bonus -= 0.18
+    if any(token in joined for token in ("experiments", "ablation", "benchmark")):
+        bonus -= 0.12
+    return bonus
+
+
+def _path_bonus(*, query: str, section_path: list[str] | Any) -> float:
+    depth = max(len(section_path or []), 0)
+    bonus = 0.03 * min(depth, 3)
+    if _is_explanatory_query(query) and depth > 4:
+        bonus -= min(depth - 4, 4) * 0.05
+    return bonus
+
+
+def _is_problem_query(query: str) -> bool:
+    lowered = (query or "").strip().lower()
+    if not lowered:
+        return False
+    markers = (
+        "what problem",
+        "which problem",
+        "what bottleneck",
+        "solve",
+        "solves",
+    )
+    if any(marker in lowered for marker in markers):
+        return True
+    return any(token in query for token in ("什么问题", "解决什么", "瓶颈", "痛点"))
+
+
+def _is_explanatory_query(query: str) -> bool:
+    lowered = (query or "").strip().lower()
+    if not lowered:
+        return False
+    prefixes = (
+        "what ",
+        "how ",
+        "why ",
+        "what problem",
+        "how does",
+    )
+    if lowered.startswith(prefixes):
+        return True
+    return any(token in query for token in ("什么", "为什么", "关系", "局限", "问题"))

@@ -38,6 +38,8 @@ class MinerUTransport(Protocol):
         url: str,
         headers: dict[str, str] | None = None,
         json_body: dict[str, Any] | None = None,
+        data: dict[str, str] | None = None,
+        files: list[tuple[str, tuple[str, bytes, str]]] | None = None,
         content: bytes | None = None,
         timeout: float,
     ) -> dict[str, Any]:
@@ -52,6 +54,8 @@ class HttpxMinerUTransport:
         url: str,
         headers: dict[str, str] | None = None,
         json_body: dict[str, Any] | None = None,
+        data: dict[str, str] | None = None,
+        files: list[tuple[str, tuple[str, bytes, str]]] | None = None,
         content: bytes | None = None,
         timeout: float,
     ) -> dict[str, Any]:
@@ -61,6 +65,8 @@ class HttpxMinerUTransport:
                 url,
                 headers=headers,
                 json=json_body,
+                data=data,
+                files=files,
                 content=content,
             )
         return {
@@ -164,6 +170,8 @@ class PreciseMinerUClient:
             url=url,
             headers=headers,
             json_body=json_body,
+            data=None,
+            files=None,
             content=None,
             timeout=self.timeout,
         )
@@ -190,6 +198,8 @@ class PreciseMinerUClient:
             url=url,
             headers=headers,
             json_body=None,
+            data=None,
+            files=None,
             content=None,
             timeout=self.timeout,
         )
@@ -205,6 +215,8 @@ class PreciseMinerUClient:
             url=url,
             headers=None,
             json_body=None,
+            data=None,
+            files=None,
             content=Path(path).read_bytes(),
             timeout=self.timeout,
         )
@@ -294,6 +306,8 @@ class LightweightMinerUClient:
             url=url,
             headers=headers,
             json_body=json_body,
+            data=None,
+            files=None,
             content=None,
             timeout=self.timeout,
         )
@@ -314,6 +328,8 @@ class LightweightMinerUClient:
             url=url,
             headers=headers,
             json_body=None,
+            data=None,
+            files=None,
             content=None,
             timeout=self.timeout,
         )
@@ -329,10 +345,86 @@ class LightweightMinerUClient:
             url=url,
             headers=None,
             json_body=None,
+            data=None,
+            files=None,
             content=Path(path).read_bytes(),
             timeout=self.timeout,
         )
         _raise_for_http_status(response, url=url)
+
+
+class LocalMinerUServiceClient:
+    def __init__(
+        self,
+        *,
+        base_url: str,
+        transport: MinerUTransport | None = None,
+        timeout: float = 120.0,
+        backend: str = "hybrid-auto-engine",
+        lang_list: list[str] | None = None,
+    ) -> None:
+        self.base_url = base_url.rstrip("/")
+        self.transport = transport or HttpxMinerUTransport()
+        self.timeout = timeout
+        self.backend = backend
+        self.lang_list = list(lang_list or [])
+
+    def parse_pdf(self, path: Path) -> dict[str, Any]:
+        url = f"{self.base_url}/file_parse"
+        data = {
+            "backend": self.backend,
+            "return_md": "true",
+            "return_content_list": "true",
+            "return_images": "true",
+        }
+        if self.lang_list:
+            data["lang_list"] = ",".join(self.lang_list)
+        try:
+            response = self.transport.request(
+                method="POST",
+                url=url,
+                headers=None,
+                json_body=None,
+                data=data,
+                files=[
+                    (
+                        "files",
+                        (
+                            Path(path).name,
+                            Path(path).read_bytes(),
+                            "application/pdf",
+                        ),
+                    )
+                ],
+                content=None,
+                timeout=self.timeout,
+            )
+        except httpx.HTTPError as exc:
+            raise MinerUClientError(
+                _local_service_unavailable_message(
+                    base_url=self.base_url,
+                    backend=self.backend,
+                    detail=str(exc),
+                )
+            ) from exc
+        try:
+            _raise_for_http_status(response, url=url)
+        except MinerUClientError as exc:
+            raise MinerUClientError(
+                _local_service_http_error_message(
+                    base_url=self.base_url,
+                    backend=self.backend,
+                    detail=str(exc),
+                ),
+                error_code=exc.error_code,
+            ) from exc
+        payload = dict(response.get("json") or {})
+        return _parse_local_service_payload(
+            payload=payload,
+            source_name=Path(path).stem,
+            backend=self.backend,
+            lang_list=self.lang_list,
+        )
 
 
 class MinerUOrchestrator:
@@ -396,8 +488,53 @@ class MinerUOrchestrator:
         return {**result, "parse_mode": "lightweight", "provider_key_id": None}
 
 
-def build_mineru_parser_from_env() -> Callable[[Path], dict[str, Any]]:
-    return MinerUOrchestrator().parse_pdf
+def build_mineru_parser_from_env(
+    env: dict[str, str] | None = None,
+) -> Callable[[Path], dict[str, Any]]:
+    source = env if env is not None else os.environ
+    base_url = (
+        source.get("ZHISHU_MINERU_API_BASE_URL")
+        or source.get("MINERU_BASE_URL")
+        or "https://mineru.net"
+    )
+    api_token = (
+        source.get("ZHISHU_MINERU_API_TOKEN")
+        or source.get("MINERU_API_TOKEN")
+        or None
+    )
+    force_lightweight = (
+        source.get("ZHISHU_MINERU_FORCE_LIGHTWEIGHT")
+        or source.get("MINERU_FORCE_LIGHTWEIGHT")
+        or None
+    )
+    pool = build_provider_pool_from_env(
+        api_token=api_token,
+        force_lightweight=force_lightweight,
+    )
+    return MinerUOrchestrator(
+        pool=pool,
+        precise_client_factory=lambda token: PreciseMinerUClient(base_url=base_url, token=token),
+        lightweight_client=LightweightMinerUClient(base_url=base_url),
+    ).parse_pdf
+
+
+def build_local_mineru_service_parser_from_env(
+    env: dict[str, str] | None = None,
+) -> Callable[[Path], dict[str, Any]]:
+    source = env if env is not None else os.environ
+    base_url = (
+        source.get("ZHISHU_MINERU_LOCAL_SERVICE_URL")
+        or source.get("MINERU_LOCAL_SERVICE_URL")
+        or "http://127.0.0.1:8000"
+    )
+    backend = source.get("ZHISHU_MINERU_LOCAL_BACKEND", "hybrid-auto-engine")
+    raw_lang_list = source.get("ZHISHU_MINERU_LOCAL_LANG_LIST", "")
+    lang_list = [item.strip() for item in raw_lang_list.split(",") if item.strip()]
+    return LocalMinerUServiceClient(
+        base_url=base_url,
+        backend=backend,
+        lang_list=lang_list,
+    ).parse_pdf
 
 
 def _safe_json(response: httpx.Response) -> dict[str, Any] | None:
@@ -459,6 +596,35 @@ def _raise_for_error_payload(payload: dict[str, Any]) -> None:
     raise MinerUClientError(message, error_code=error_code)
 
 
+def _local_service_unavailable_message(
+    *,
+    base_url: str,
+    backend: str,
+    detail: str,
+) -> str:
+    return (
+        f"MinerU local service is unavailable at '{base_url}'. "
+        f"Check '{base_url}/health', start 'mineru-api' locally, or switch "
+        "ZHISHU_PDF_PARSER_BACKEND=mineru_cloud_api and configure "
+        "ZHISHU_MINERU_API_TOKEN. "
+        f"Current MinerU backend='{backend}'. Detail: {detail}"
+    )
+
+
+def _local_service_http_error_message(
+    *,
+    base_url: str,
+    backend: str,
+    detail: str,
+) -> str:
+    return (
+        f"MinerU local service request failed at '{base_url}'. "
+        f"Check '{base_url}/health' and confirm the service supports '/file_parse', "
+        "or switch ZHISHU_PDF_PARSER_BACKEND=mineru_cloud_api explicitly. "
+        f"Current MinerU backend='{backend}'. Detail: {detail}"
+    )
+
+
 def _parse_precise_zip_payload(
     *,
     archive_bytes: bytes,
@@ -504,6 +670,42 @@ def _parse_markdown_payload(
     }
 
 
+def _parse_local_service_payload(
+    *,
+    payload: dict[str, Any],
+    source_name: str,
+    backend: str,
+    lang_list: list[str],
+) -> dict[str, Any]:
+    result_item = _extract_single_local_service_result(payload)
+    markdown_body = str(result_item.get("md_content") or "").strip()
+    if not markdown_body:
+        raise MinerUClientError("MinerU local service result missing md_content")
+
+    raw_content_list = result_item.get("content_list")
+    if isinstance(raw_content_list, str):
+        content_list = json.loads(raw_content_list)
+    else:
+        content_list = raw_content_list
+    if not isinstance(content_list, list):
+        raise MinerUClientError("MinerU local service result missing content_list")
+
+    images = _extract_local_service_images(result_item)
+    blocks = _blocks_from_local_service_content_list(content_list, images=images)
+    return {
+        "title": _infer_title(markdown_body=markdown_body, source_name=source_name),
+        "markdown_body": markdown_body,
+        "blocks": blocks,
+        "metadata": {
+            "parser": "mineru_local_service",
+            "parser_backend": "mineru-local-service",
+            "mineru_backend": backend,
+            "mineru_lang_list": list(lang_list),
+            "page_count": _page_count_from_blocks(blocks),
+        },
+    }
+
+
 def _find_zip_member(archive: ZipFile, *, suffix: str) -> str:
     for name in archive.namelist():
         if name.endswith(suffix):
@@ -516,6 +718,25 @@ def _find_optional_zip_member(archive: ZipFile, *, suffixes: tuple[str, ...]) ->
         if name.endswith(suffixes):
             return name
     return None
+
+
+def _extract_single_local_service_result(payload: dict[str, Any]) -> dict[str, Any]:
+    results = payload.get("results")
+    if not isinstance(results, dict) or not results:
+        raise MinerUClientError("MinerU local service response missing results")
+    first = next(iter(results.values()))
+    if not isinstance(first, dict):
+        raise MinerUClientError("MinerU local service result has invalid format")
+    return first
+
+
+def _extract_local_service_images(result_item: dict[str, Any]) -> dict[str, Any]:
+    if "images" not in result_item:
+        raise MinerUClientError("MinerU local service result missing images")
+    images = result_item.get("images")
+    if not isinstance(images, dict):
+        raise MinerUClientError("MinerU local service result has invalid images payload")
+    return images
 
 
 def _blocks_from_content_list(content_list: Any) -> list[dict[str, Any]]:
@@ -564,6 +785,90 @@ def _blocks_from_content_list(content_list: Any) -> list[dict[str, Any]]:
     return blocks
 
 
+def _blocks_from_local_service_content_list(
+    content_list: list[dict[str, Any]],
+    *,
+    images: dict[str, Any],
+) -> list[dict[str, Any]]:
+    blocks: list[dict[str, Any]] = []
+    heading_stack: list[tuple[int, str]] = []
+    for item in content_list:
+        if not isinstance(item, dict):
+            continue
+        item_type = str(item.get("type") or "").strip().lower()
+        level = _extract_heading_level(item)
+        page_no = (
+            _coerce_page_index(item.get("page_idx"))
+            if "page_idx" in item
+            else _coerce_page_no(item.get("page_no"))
+        )
+        asset_ref = _resolve_local_service_asset_ref(item, images=images)
+        if item_type in {"image", "figure"}:
+            text = _extract_local_service_block_text(item, item_type=item_type)
+            blocks.append(
+                {
+                    "block_id": f"b{len(blocks) + 1:04d}",
+                    "block_type": "figure" if item_type == "figure" else "image",
+                    "text": text,
+                    "markdown": text or ("**Figure**" if item_type == "figure" else ""),
+                    "page_no": page_no,
+                    "section_path": [title for _, title in heading_stack],
+                    "asset_refs": [asset_ref] if asset_ref else [],
+                    "metadata": _local_service_block_metadata(item),
+                }
+            )
+            continue
+
+        text = _extract_local_service_block_text(item, item_type=item_type)
+        if not text:
+            continue
+        if level is not None:
+            heading_stack = [
+                (old_level, old_title)
+                for old_level, old_title in heading_stack
+                if old_level < level
+            ]
+            heading_stack.append((level, text))
+            block_type = "heading"
+            markdown = f"{'#' * level} {text}"
+        elif item_type == "table":
+            block_type = "table"
+            markdown = text
+        elif item_type == "chart":
+            block_type = "chart"
+            markdown = text
+        elif item_type == "equation":
+            block_type = "equation"
+            markdown = text
+        elif item_type in {
+            "list",
+            "code",
+            "ref_text",
+            "aside_text",
+            "header",
+            "footer",
+            "page_number",
+        }:
+            block_type = item_type
+            markdown = text
+        else:
+            block_type = "paragraph"
+            markdown = text
+        blocks.append(
+            {
+                "block_id": f"b{len(blocks) + 1:04d}",
+                "block_type": block_type,
+                "text": text,
+                "markdown": markdown,
+                "page_no": page_no,
+                "section_path": [title for _, title in heading_stack],
+                "asset_refs": [asset_ref] if asset_ref else [],
+                "metadata": _local_service_block_metadata(item),
+            }
+        )
+    return blocks
+
+
 def _blocks_from_markdown(*, markdown_body: str, source_name: str) -> list[dict[str, Any]]:
     source = Source(
         source_id="source_tmp",
@@ -594,6 +899,57 @@ def _extract_content_list_text(item: dict[str, Any]) -> str:
         if isinstance(value, str) and value.strip():
             return value.strip()
     return ""
+
+
+def _extract_local_service_block_text(item: dict[str, Any], *, item_type: str) -> str:
+    if item_type == "table":
+        table_body = item.get("table_body")
+        if isinstance(table_body, str) and table_body.strip():
+            return table_body.strip()
+    if item_type == "chart":
+        content = item.get("content")
+        if isinstance(content, str) and content.strip():
+            return content.strip()
+    if item_type == "equation":
+        for key in ("text", "latex", "content"):
+            value = item.get(key)
+            if isinstance(value, str) and value.strip():
+                return value.strip()
+    return _extract_content_list_text(item)
+
+
+def _resolve_local_service_asset_ref(item: dict[str, Any], *, images: dict[str, Any]) -> str | None:
+    img_path = str(item.get("img_path") or item.get("image_path") or "").strip()
+    if not img_path:
+        return None
+    asset_ref = Path(img_path).name
+    if asset_ref in images:
+        return asset_ref
+    return asset_ref or None
+
+
+def _local_service_block_metadata(item: dict[str, Any]) -> dict[str, Any]:
+    metadata: dict[str, Any] = {
+        "layout_type": str(item.get("type") or "").strip().lower(),
+        "raw_item": dict(item),
+    }
+    bbox = item.get("bbox")
+    if isinstance(bbox, list):
+        metadata["bbox"] = list(bbox)
+    for key in (
+        "img_path",
+        "table_body",
+        "table_caption",
+        "table_footnote",
+        "html",
+        "latex",
+    ):
+        if key in item:
+            metadata[key] = item.get(key)
+    level = _extract_heading_level(item)
+    if level is not None:
+        metadata["text_level"] = level
+    return metadata
 
 
 def _extract_heading_level(item: dict[str, Any]) -> int | None:

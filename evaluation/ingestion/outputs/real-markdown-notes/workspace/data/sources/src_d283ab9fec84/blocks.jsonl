@@ -1,6 +1,0 @@
-{"block_id": "b0001", "block_type": "heading", "text": "知枢", "markdown": "# 知枢", "page_no": null, "section_path": ["知枢"], "asset_refs": []}
-{"block_id": "b0002", "block_type": "paragraph", "text": "知枢是一个面向资料摄入、知识库检索、多轮精读、主题记忆与学习陪伴的 Agent 应用。", "markdown": "知枢是一个面向资料摄入、知识库检索、多轮精读、主题记忆与学习陪伴的 Agent 应用。", "page_no": null, "section_path": ["知枢"], "asset_refs": []}
-{"block_id": "b0003", "block_type": "heading", "text": "第一版目标", "markdown": "## 第一版目标", "page_no": null, "section_path": ["知枢", "第一版目标"], "asset_refs": []}
-{"block_id": "b0004", "block_type": "paragraph", "text": "- 支持 Markdown、PDF、网页正文资料摄入。 - 统一生成结构化文档、Markdown 视图、chunks 与检索索引。 - 基于 FastAPI 提供清晰的资料、检索、对话、记忆和报告 API。", "markdown": "- 支持 Markdown、PDF、网页正文资料摄入。 - 统一生成结构化文档、Markdown 视图、chunks 与检索索引。 - 基于 FastAPI 提供清晰的资料、检索、对话、记忆和报告 API。", "page_no": null, "section_path": ["知枢", "第一版目标"], "asset_refs": []}
-{"block_id": "b0005", "block_type": "heading", "text": "非目标", "markdown": "## 非目标", "page_no": null, "section_path": ["知枢", "非目标"], "asset_refs": []}
-{"block_id": "b0006", "block_type": "paragraph", "text": "- 不做通用机器人框架。 - 不做多 channel 平台。 - 不实现 shell、cron、subagent、MCP 等通用 Agent 工具。", "markdown": "- 不做通用机器人框架。 - 不做多 channel 平台。 - 不实现 shell、cron、subagent、MCP 等通用 Agent 工具。", "page_no": null, "section_path": ["知枢", "非目标"], "asset_refs": []}
