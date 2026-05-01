@@ -29,7 +29,7 @@ class VectorStore(Protocol):
 @dataclass(slots=True)
 class IndexingResult:
     source_id: str
-    topic_id: str
+    kb_id: str
     indexed_chunk_count: int
     collection_name: str
 
@@ -64,15 +64,15 @@ def index_source_chunks(
         chunk_to_milvus_entity(chunk=chunk, dense_vector=vector)
         for chunk, vector in zip(searchable_chunks, vectors, strict=True)
     ]
-    result = vector_store.upsert_chunks(topic_id=source.topic_id, entities=entities)
+    result = vector_store.upsert_chunks(topic_id=source.kb_id, entities=entities)
 
-    source.status = SourceStatus.INDEXED
+    source.status = SourceStatus.READY
     source.updated_at = utc_now()
     store.save_source(source)
 
     return IndexingResult(
         source_id=source.source_id,
-        topic_id=source.topic_id,
+        kb_id=source.kb_id,
         indexed_chunk_count=len(chunks),
         collection_name=str(result.get("collection_name", "")),
     )

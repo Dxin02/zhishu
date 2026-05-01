@@ -13,13 +13,14 @@ router = APIRouter(tags=["jobs"])
 
 @router.get("/jobs", response_model=list[IngestJobResponse])
 async def list_jobs(
-    topic_id: str | None = Query(default=None),
+    space_id: str | None = Query(default=None),
+    kb_id: str | None = Query(default=None),
     source_id: str | None = Query(default=None),
     store: FileStore = Depends(get_file_store),
 ) -> list[IngestJobResponse]:
     return [
         _job_response(job)
-        for job in store.list_jobs(topic_id=topic_id, source_id=source_id)
+        for job in store.list_jobs(space_id=space_id, kb_id=kb_id, source_id=source_id)
     ]
 
 

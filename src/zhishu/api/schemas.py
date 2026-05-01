@@ -6,24 +6,34 @@ from pydantic import BaseModel, Field
 from zhishu.domain.sources import SourceType
 
 
-class TopicCreateRequest(BaseModel):
+class SpaceCreateRequest(BaseModel):
     name: str = Field(min_length=1)
     description: str = ""
-    tags: list[str] = Field(default_factory=list)
 
 
-class TopicResponse(BaseModel):
-    topic_id: str
+class KBResponse(BaseModel):
+    kb_id: str
+    space_id: str
     name: str
     description: str
-    tags: list[str]
+    is_default: bool
     created_at: datetime
     updated_at: datetime
 
 
+class SpaceResponse(BaseModel):
+    space_id: str
+    name: str
+    description: str
+    created_at: datetime
+    updated_at: datetime
+    default_kb: KBResponse | None = None
+
+
 class SourceResponse(BaseModel):
     source_id: str
-    topic_id: str
+    space_id: str
+    kb_id: str
     source_type: str
     title: str
     uri: str
@@ -35,7 +45,6 @@ class SourceResponse(BaseModel):
 
 
 class SourceImportRequest(BaseModel):
-    topic_id: str
     source_type: SourceType
     title: str = Field(min_length=1)
     uri: str | None = None
@@ -74,7 +83,7 @@ class ChunkResponse(BaseModel):
 
 class SourceIndexResponse(BaseModel):
     source_id: str
-    topic_id: str
+    kb_id: str
     indexed_chunk_count: int
     collection_name: str
 
@@ -82,9 +91,10 @@ class SourceIndexResponse(BaseModel):
 class RetrievePreviewRequest(BaseModel):
     query: str = Field(min_length=1)
     top_k: int = Field(default=5, ge=1, le=20)
+    kb_ids: list[str] = Field(default_factory=list)
     tags: list[str] = Field(default_factory=list)
     source_ids: list[str] = Field(default_factory=list)
-    retrieval_mode: Literal["lexical", "milvus", "auto"] = "lexical"
+    retrieval_mode: Literal["lexical", "milvus", "auto"] = "milvus"
 
 
 class IngestJobAttemptResponse(BaseModel):
@@ -98,7 +108,8 @@ class IngestJobAttemptResponse(BaseModel):
 class IngestJobResponse(BaseModel):
     job_id: str
     source_id: str
-    topic_id: str
+    space_id: str
+    kb_id: str
     stage: str
     last_error: str | None
     requested_parse_mode: str
@@ -119,8 +130,10 @@ class ChatRequest(BaseModel):
     query: str = Field(min_length=1)
     session_id: str | None = None
     top_k: int = Field(default=5, ge=1, le=20)
+    kb_ids: list[str] = Field(default_factory=list)
     tags: list[str] = Field(default_factory=list)
     source_ids: list[str] = Field(default_factory=list)
+    retrieval_mode: Literal["lexical", "milvus", "auto"] = "milvus"
 
 
 class ChatMessageResponse(BaseModel):
@@ -132,7 +145,7 @@ class ChatMessageResponse(BaseModel):
 
 class ChatSessionResponse(BaseModel):
     session_id: str
-    topic_id: str
+    space_id: str
     title: str = ""
     summary: str = ""
     created_at: datetime

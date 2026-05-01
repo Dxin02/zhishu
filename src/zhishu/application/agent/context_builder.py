@@ -1,11 +1,10 @@
 from __future__ import annotations
 
-from dataclasses import asdict, is_dataclass
 from typing import Any
 
 
 class ContextBuilder:
-    """Builds model context from persona, user profile, topic memory, and evidence."""
+    """Builds bounded model context from the current turn, evidence, and allowed tools."""
 
     def build_direct_messages(
         self,
@@ -29,16 +28,15 @@ class ContextBuilder:
             {"role": "user", "content": content},
         ]
 
-    def build_topic_chat_messages(
+    def build_space_chat_messages(
         self,
         *,
-        topic_id: str,
+        space_id: str,
         session_id: str,
         query: str,
         rewritten_query: str,
         intent: str,
         tools: list[str],
-        memory: Any,
         evidence: list[dict[str, Any]],
     ) -> list[dict[str, str]]:
         return [
@@ -58,12 +56,10 @@ class ContextBuilder:
                 "role": "user",
                 "content": "\n\n".join(
                     [
-                        f"topic_id: {topic_id}",
+                        f"space_id: {space_id}",
                         f"session_id: {session_id}",
                         f"原始问题: {query}",
                         f"检索改写: {rewritten_query}",
-                        "topic memory:",
-                        self._render_memory(memory),
                         "可用证据:",
                         self._render_evidence(evidence),
                     ]
@@ -71,22 +67,90 @@ class ContextBuilder:
             },
         ]
 
-    def _render_memory(self, memory: Any) -> str:
-        payload = asdict(memory) if is_dataclass(memory) else dict(memory or {})
-        rows = []
-        for key in (
-            "core_concepts",
-            "reading_progress",
-            "open_questions",
-            "stage_summaries",
-            "misconceptions",
-            "user_preferences",
-        ):
-            value = payload.get(key) or []
-            if isinstance(value, list) and value:
-                # 中文注释：topic memory 是压缩后的学习状态，不把知识库原文复制进长期记忆。
-                rows.append(f"{key}: {', '.join(str(item) for item in value[:8])}")
-        return "\n".join(rows) if rows else "(empty)"
+    def build_direct_space_messages(
+        self,
+        *,
+        space_id: str,
+        session_id: str,
+        query: str,
+        history: list[dict[str, Any]],
+        session_summary: str,
+        tools: list[dict[str, Any]],
+    ) -> list[dict[str, str]]:
+        return [
+            {
+                "role": "system",
+                "content": "\n".join(
+                    [
+                        "你是知枢的受控资料助手。",
+                        "当前轮次允许不调用工具直接回复，但只能用于承接上下文、确认或简短继续。",
+                        "如果问题需要资料事实支撑，你必须先检索。",
+                        f"allowed_tools: {', '.join(tool['name'] for tool in tools)}",
+                    ]
+                ),
+            },
+            {
+                "role": "user",
+                "content": "\n\n".join(
+                    [
+                        f"space_id: {space_id}",
+                        f"session_id: {session_id}",
+                        f"session_summary: {session_summary or '(none)'}",
+                        "recent_history:",
+                        self._render_history(history),
+                        f"当前问题: {query}",
+                    ]
+                ),
+            },
+        ]
+
+    def build_grounded_space_messages(
+        self,
+        *,
+        space_id: str,
+        session_id: str,
+        query: str,
+        history: list[dict[str, Any]],
+        session_summary: str,
+        tools: list[dict[str, Any]],
+        tool_result: dict[str, Any],
+    ) -> list[dict[str, str]]:
+        citations = tool_result.get("citations") or []
+        related_hits = tool_result.get("related_hits") or []
+        rewritten_query = str(tool_result.get("rewritten_query") or query)
+        return [
+            {
+                "role": "system",
+                "content": "\n".join(
+                    [
+                        "你是知枢的资料精读助手。",
+                        "回答时先给出资料直接支持的结论，并优先引用当前证据。",
+                        "如果资料较少但问题仍值得继续解释，可以再给出基于现有资料的解释性补充。",
+                        "解释性补充必须和资料内结论明确区分，不要把解释性补充伪装成资料原文结论。",
+                        "如果资料连核心结论都不足，请明确说明“当前资料不足以直接支持完整回答”。",
+                        f"allowed_tools: {', '.join(tool['name'] for tool in tools)}",
+                    ]
+                ),
+            },
+            {
+                "role": "user",
+                "content": "\n\n".join(
+                    [
+                        f"space_id: {space_id}",
+                        f"session_id: {session_id}",
+                        f"session_summary: {session_summary or '(none)'}",
+                        "recent_history:",
+                        self._render_history(history),
+                        f"原始问题: {query}",
+                        f"检索改写: {rewritten_query}",
+                        "可用证据:",
+                        self._render_evidence(citations),
+                        "补充上下文:",
+                        self._render_related_hits(related_hits),
+                    ]
+                ),
+            },
+        ]
 
     def _render_evidence(self, evidence: list[dict[str, Any]]) -> str:
         rows = []
@@ -108,4 +172,32 @@ class ContextBuilder:
                 )
             )
         # 中文注释：上下文压缩边界在这里，首版只带前若干条 citation snippet，避免整库灌入模型。
+        return "\n\n".join(rows) if rows else "(none)"
+
+    def _render_history(self, history: list[dict[str, Any]]) -> str:
+        rows = []
+        for item in history[-6:]:
+            role = str(item.get("role") or "unknown")
+            content = str(item.get("content") or "").strip()
+            if not content:
+                continue
+            rows.append(f"{role}: {content}")
+        return "\n".join(rows) if rows else "(none)"
+
+    def _render_related_hits(self, related_hits: list[dict[str, Any]]) -> str:
+        rows = []
+        for index, item in enumerate(related_hits[:2], start=1):
+            section_path = item.get("section_path") or []
+            rows.append(
+                "\n".join(
+                    [
+                        f"[{index}] title: {item.get('title') or '(untitled)'}",
+                        (
+                            "section_path: "
+                            f"{' > '.join(section_path) if section_path else '(root)'}"
+                        ),
+                        f"snippet: {item.get('snippet') or ''}",
+                    ]
+                )
+            )
         return "\n\n".join(rows) if rows else "(none)"

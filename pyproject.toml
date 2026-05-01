@@ -5,7 +5,7 @@ build-backend = "setuptools.build_meta"
 [project]
 name = "zhishu"
 version = "0.1.0"
-description = "A document-centric Agent application for knowledge ingestion, RAG, topic memory, and study companionship."
+description = "A knowledge-base backend for space-scoped ingestion, retrieval, and grounded chat."
 readme = "README.md"
 requires-python = ">=3.11"
 dependencies = [

@@ -13,21 +13,16 @@ class SourceType(StrEnum):
 
 class SourceStatus(StrEnum):
     CREATED = "created"
-    FETCHED = "fetched"
-    PARSED = "parsed"
-    NORMALIZED = "normalized"
-    CHUNKED = "chunked"
-    EMBEDDED = "embedded"
-    INDEXED = "indexed"
-    COMPLETED = "completed"
+    PROCESSING = "processing"
+    READY = "ready"
     FAILED = "failed"
-    WAITING_FALLBACK_CONFIRMATION = "waiting_fallback_confirmation"
 
 
 @dataclass(slots=True)
 class Source:
     source_id: str
-    topic_id: str
+    kb_id: str
+    space_id: str
     source_type: SourceType
     title: str
     uri: str
@@ -36,3 +31,9 @@ class Source:
     metadata: dict[str, str] = field(default_factory=dict)
     created_at: datetime = field(default_factory=utc_now)
     updated_at: datetime = field(default_factory=utc_now)
+
+    @property
+    def topic_id(self) -> str:
+        # Transitional alias for retrieval/chunking code that still uses the old field name
+        # while the external API moves to `space/kb`.
+        return self.kb_id

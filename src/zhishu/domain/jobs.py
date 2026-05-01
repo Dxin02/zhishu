@@ -7,14 +7,10 @@ from typing import Any
 
 class IngestStage(StrEnum):
     CREATED = "created"
-    FETCHED = "fetched"
-    PARSED = "parsed"
-    WAITING_FALLBACK_CONFIRMATION = "waiting_fallback_confirmation"
-    NORMALIZED = "normalized"
-    CHUNKED = "chunked"
-    EMBEDDED = "embedded"
-    INDEXED = "indexed"
-    SUMMARIZED = "summarized"
+    PARSING = "parsing"
+    CHUNKING = "chunking"
+    EMBEDDING = "embedding"
+    INDEXING = "indexing"
     COMPLETED = "completed"
     FAILED = "failed"
 
@@ -44,7 +40,8 @@ class IngestJob:
 
     job_id: str
     source_id: str
-    topic_id: str
+    kb_id: str
+    space_id: str
     stage: IngestStage = IngestStage.CREATED
     last_error: str | None = None
     requested_parse_mode: IngestParseMode = IngestParseMode.PRECISE_PREFERRED
@@ -59,3 +56,7 @@ class IngestJob:
     def is_resumable(self) -> bool:
         return self.stage != IngestStage.COMPLETED
 
+    @property
+    def topic_id(self) -> str:
+        # Transitional alias for code paths not yet migrated to `space_id`.
+        return self.space_id

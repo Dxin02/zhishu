@@ -32,13 +32,38 @@ from zhishu.infrastructure.vectorstore.milvus import MilvusAdapter, MilvusConfig
 router = APIRouter(tags=["sources"])
 
 
-@router.post("/sources/import", response_model=SourceResponse, status_code=status.HTTP_201_CREATED)
+@router.get("/spaces/{space_id}/sources", response_model=list[SourceResponse])
+async def list_space_sources(
+    space_id: str,
+    store: FileStore = Depends(get_file_store),
+) -> list[SourceResponse]:
+    if store.get_space(space_id) is None:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Space not found")
+    return [_source_response(source) for source in store.list_sources(space_id=space_id)]
+
+
+@router.get("/kbs/{kb_id}/sources", response_model=list[SourceResponse])
+async def list_kb_sources(
+    kb_id: str,
+    store: FileStore = Depends(get_file_store),
+) -> list[SourceResponse]:
+    kb = store.get_kb(kb_id)
+    if kb is None:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="KB not found")
+    return [_source_response(source) for source in store.list_sources(kb_id=kb_id)]
+
+
+@router.post("/kbs/{kb_id}/sources/import", response_model=SourceResponse, status_code=status.HTTP_201_CREATED)
 async def import_source(
+    kb_id: str,
     payload: SourceImportRequest,
     store: FileStore = Depends(get_file_store),
+    embedding_provider: EmbeddingProvider = Depends(get_embedding_provider),
+    vector_store: MilvusAdapter = Depends(get_vector_store),
 ) -> SourceResponse:
-    if store.get_topic(payload.topic_id) is None:
-        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Topic not found")
+    kb = store.get_kb(kb_id)
+    if kb is None:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="KB not found")
     if payload.source_type.value in {"markdown", "web"} and (
         not payload.content or not payload.content.strip()
     ):
@@ -50,7 +75,8 @@ async def import_source(
     try:
         source, _job = run_source_import(
             store=store,
-            topic_id=payload.topic_id,
+            space_id=kb.space_id,
+            kb_id=kb.kb_id,
             source_type=payload.source_type,
             title=payload.title,
             uri=payload.uri,
@@ -58,6 +84,8 @@ async def import_source(
             parser_id=payload.parser_id,
             tags=payload.tags,
             metadata=payload.metadata,
+            embedding_provider=embedding_provider,
+            vector_store=vector_store,
         )
     except ValueError as exc:
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(exc)) from exc
@@ -118,7 +146,7 @@ async def index_source(
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(exc)) from exc
     return SourceIndexResponse(
         source_id=result.source_id,
-        topic_id=result.topic_id,
+        kb_id=result.kb_id,
         indexed_chunk_count=result.indexed_chunk_count,
         collection_name=result.collection_name,
     )

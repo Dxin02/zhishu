@@ -10,8 +10,8 @@ def create_app() -> FastAPI:
     app = FastAPI(
         title="知枢 API",
         description=(
-            "Standalone API for knowledge ingestion, controlled AgentLoop, "
-            "RAG, memory, and reports."
+            "Standalone API for knowledge ingestion, automatic indexing, "
+            "grounded retrieval, and space-scoped chat."
         ),
         version="0.1.0",
     )

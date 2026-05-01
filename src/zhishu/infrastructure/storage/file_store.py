@@ -11,11 +11,10 @@ from zhishu.core.ids import new_id
 from zhishu.domain.chunks import Chunk
 from zhishu.domain.documents import DocumentBlock, NormalizedDocument
 from zhishu.domain.jobs import IngestJob, IngestJobAttempt, IngestParseMode, IngestStage
-from zhishu.domain.memory import TopicMemory
-from zhishu.domain.reports import StageReport
+from zhishu.domain.kbs import KB
 from zhishu.domain.sessions import ChatMessage, ChatSession
 from zhishu.domain.sources import Source, SourceStatus, SourceType
-from zhishu.domain.topics import Topic
+from zhishu.domain.spaces import Space
 
 _T = TypeVar("_T")
 
@@ -32,67 +31,148 @@ class FileStore:
         self.workspace = Path(workspace)
         # 新项目统一把应用内部状态收敛到 workspace/data 下，避免早期文件散落。
         self.data_dir = self.workspace / "data"
-        self.topics_dir = self.data_dir / "topics"
+        self.spaces_dir = self.data_dir / "spaces"
         self.sources_dir = self.data_dir / "sources"
         self.jobs_dir = self.data_dir / "jobs"
-        self.topics_dir.mkdir(parents=True, exist_ok=True)
+        self.spaces_dir.mkdir(parents=True, exist_ok=True)
         self.sources_dir.mkdir(parents=True, exist_ok=True)
         self.jobs_dir.mkdir(parents=True, exist_ok=True)
 
-    def create_topic(
+    def create_space(
         self,
         *,
         name: str,
         description: str = "",
-        tags: list[str] | None = None,
-    ) -> Topic:
-        topic = Topic(topic_id=new_id("topic"), name=name, description=description, tags=tags or [])
-        self.save_topic(topic)
-        return topic
+    ) -> Space:
+        space = Space(space_id=new_id("space"), name=name, description=description)
+        self.save_space(space)
+        return space
 
-    def save_topic(self, topic: Topic) -> None:
-        topic_dir = self.topics_dir / topic.topic_id
-        topic_dir.mkdir(parents=True, exist_ok=True)
-        _write_json(topic_dir / "topic.json", _to_jsonable(topic))
+    def save_space(self, space: Space) -> None:
+        space_dir = self.spaces_dir / space.space_id
+        space_dir.mkdir(parents=True, exist_ok=True)
+        _write_json(space_dir / "space.json", _to_jsonable(space))
 
-    def get_topic(self, topic_id: str) -> Topic | None:
-        path = self.topics_dir / topic_id / "topic.json"
+    def get_space(self, space_id: str) -> Space | None:
+        path = self.spaces_dir / space_id / "space.json"
         if not path.exists():
             return None
-        return _topic_from_dict(_read_json(path))
+        return _space_from_dict(_read_json(path))
 
-    def list_topics(self) -> list[Topic]:
-        topics: list[Topic] = []
-        for path in sorted(self.topics_dir.glob("*/topic.json")):
-            topics.append(_topic_from_dict(_read_json(path)))
-        return topics
+    def list_spaces(self) -> list[Space]:
+        spaces: list[Space] = []
+        for path in sorted(self.spaces_dir.glob("*/space.json")):
+            spaces.append(_space_from_dict(_read_json(path)))
+        return spaces
+
+    def save_kb(self, kb: KB) -> None:
+        kb_dir = self._kb_dir(space_id=kb.space_id, kb_id=kb.kb_id)
+        kb_dir.mkdir(parents=True, exist_ok=True)
+        _write_json(kb_dir / "kb.json", _to_jsonable(kb))
+
+    def create_default_kb(self, *, space_id: str) -> KB:
+        kb = KB(
+            kb_id=new_id("kb"),
+            space_id=space_id,
+            name="默认知识库",
+            is_default=True,
+        )
+        self.save_kb(kb)
+        return kb
+
+    def get_kb(self, kb_id: str, *, space_id: str | None = None) -> KB | None:
+        if space_id:
+            path = self._kb_dir(space_id=space_id, kb_id=kb_id) / "kb.json"
+            if not path.exists():
+                return None
+            return _kb_from_dict(_read_json(path))
+        for path in sorted(self.spaces_dir.glob(f"*/kbs/{kb_id}/kb.json")):
+            return _kb_from_dict(_read_json(path))
+        return None
+
+    def get_default_kb(self, space_id: str) -> KB | None:
+        for kb in self.list_kbs(space_id=space_id):
+            if kb.is_default:
+                return kb
+        return None
+
+    def list_kbs(self, *, space_id: str) -> list[KB]:
+        kbs: list[KB] = []
+        for path in sorted((self.spaces_dir / space_id / "kbs").glob("*/kb.json")):
+            kbs.append(_kb_from_dict(_read_json(path)))
+        return kbs
+
+    def source_dir(self, *, space_id: str, kb_id: str, source_id: str) -> Path:
+        return self._kb_dir(space_id=space_id, kb_id=kb_id) / "sources" / source_id
+
+    def _kb_dir(self, *, space_id: str, kb_id: str) -> Path:
+        return self.spaces_dir / space_id / "kbs" / kb_id
+
+    def _source_dir_for(self, source: Source) -> Path:
+        if source.space_id and source.kb_id:
+            return self.source_dir(
+                space_id=source.space_id,
+                kb_id=source.kb_id,
+                source_id=source.source_id,
+            )
+        return self.sources_dir / source.source_id
+
+    def _all_source_json_paths(self) -> list[Path]:
+        return sorted(
+            [
+                *self.sources_dir.glob("*/source.json"),
+                *self.spaces_dir.glob("*/kbs/*/sources/*/source.json"),
+            ]
+        )
+
+    def _source_json_paths(self, source_id: str) -> list[Path]:
+        return [
+            self.sources_dir / source_id / "source.json",
+            *sorted(self.spaces_dir.glob(f"*/kbs/*/sources/{source_id}/source.json")),
+        ]
+
+    def _artifact_path(self, source_id: str, filename: str) -> Path | None:
+        for path in self._source_json_paths(source_id):
+            if path.exists():
+                return path.parent / filename
+        legacy = self.sources_dir / source_id / filename
+        if legacy.exists():
+            return legacy
+        return None
 
     def save_source(self, source: Source) -> None:
-        source_dir = self.sources_dir / source.source_id
+        source_dir = self._source_dir_for(source)
         source_dir.mkdir(parents=True, exist_ok=True)
         _write_json(source_dir / "source.json", _to_jsonable(source))
 
     def get_source(self, source_id: str) -> Source | None:
-        path = self.sources_dir / source_id / "source.json"
-        if not path.exists():
-            return None
-        return _source_from_dict(_read_json(path))
+        for path in self._source_json_paths(source_id):
+            if path.exists():
+                return _source_from_dict(_read_json(path))
+        return None
 
-    def list_sources(self, *, topic_id: str | None = None) -> list[Source]:
+    def list_sources(
+        self,
+        *,
+        space_id: str | None = None,
+        kb_id: str | None = None,
+    ) -> list[Source]:
         sources: list[Source] = []
-        for path in sorted(self.sources_dir.glob("*/source.json")):
+        for path in self._all_source_json_paths():
             source = _source_from_dict(_read_json(path))
-            if topic_id is not None and source.topic_id != topic_id:
+            if space_id is not None and source.space_id != space_id:
+                continue
+            if kb_id is not None and source.kb_id != kb_id:
                 continue
             sources.append(source)
         return sources
 
     def delete_source(self, source_id: str) -> bool:
-        source_dir = self.sources_dir / source_id
-        if not source_dir.exists():
-            return False
-        shutil.rmtree(source_dir)
-        return True
+        for path in self._source_json_paths(source_id):
+            if path.exists():
+                shutil.rmtree(path.parent)
+                return True
+        return False
 
     def write_document_artifacts(
         self,
@@ -106,7 +186,8 @@ class FileStore:
         后续 PDF 和网页解析也必须写成同样的结构，避免下游出现三套处理逻辑。
         """
 
-        source_dir = self.sources_dir / source_id
+        source = self.get_source(source_id)
+        source_dir = self._source_dir_for(source) if source is not None else self.sources_dir / source_id
         source_dir.mkdir(parents=True, exist_ok=True)
         (source_dir / "document.md").write_text(document.markdown_body, encoding="utf-8")
         with (source_dir / "blocks.jsonl").open("w", encoding="utf-8") as handle:
@@ -114,8 +195,8 @@ class FileStore:
                 handle.write(json.dumps(_to_jsonable(block), ensure_ascii=False) + "\n")
 
     def get_blocks(self, source_id: str) -> list[DocumentBlock]:
-        path = self.sources_dir / source_id / "blocks.jsonl"
-        if not path.exists():
+        path = self._artifact_path(source_id, "blocks.jsonl")
+        if path is None or not path.exists():
             return []
         return [
             _block_from_dict(json.loads(line))
@@ -124,15 +205,16 @@ class FileStore:
         ]
 
     def save_chunks(self, source_id: str, chunks: list[Chunk]) -> None:
-        source_dir = self.sources_dir / source_id
+        source = self.get_source(source_id)
+        source_dir = self._source_dir_for(source) if source is not None else self.sources_dir / source_id
         source_dir.mkdir(parents=True, exist_ok=True)
         with (source_dir / "chunks.jsonl").open("w", encoding="utf-8") as handle:
             for chunk in chunks:
                 handle.write(json.dumps(_to_jsonable(chunk), ensure_ascii=False) + "\n")
 
     def get_chunks(self, source_id: str) -> list[Chunk]:
-        path = self.sources_dir / source_id / "chunks.jsonl"
-        if not path.exists():
+        path = self._artifact_path(source_id, "chunks.jsonl")
+        if path is None or not path.exists():
             return []
         return [
             _chunk_from_dict(json.loads(line))
@@ -153,83 +235,74 @@ class FileStore:
     def list_jobs(
         self,
         *,
-        topic_id: str | None = None,
+        space_id: str | None = None,
+        kb_id: str | None = None,
         source_id: str | None = None,
     ) -> list[IngestJob]:
         jobs: list[IngestJob] = []
         for path in sorted(self.jobs_dir.glob("*.json")):
             job = _job_from_dict(_read_json(path))
-            if topic_id is not None and job.topic_id != topic_id:
+            if space_id is not None and job.space_id != space_id:
+                continue
+            if kb_id is not None and job.kb_id != kb_id:
                 continue
             if source_id is not None and job.source_id != source_id:
                 continue
             jobs.append(job)
         return jobs
 
-    def save_topic_memory(self, memory: TopicMemory) -> None:
-        topic_dir = self.topics_dir / memory.topic_id
-        topic_dir.mkdir(parents=True, exist_ok=True)
-        _write_json(topic_dir / "memory.json", _to_jsonable(memory))
-
-    def get_topic_memory(self, topic_id: str) -> TopicMemory | None:
-        path = self.topics_dir / topic_id / "memory.json"
-        if not path.exists():
-            return None
-        return _topic_memory_from_dict(_read_json(path))
-
-    def append_stage_report(self, report: StageReport) -> None:
-        topic_dir = self.topics_dir / report.topic_id
-        topic_dir.mkdir(parents=True, exist_ok=True)
-        with (topic_dir / "reports.jsonl").open("a", encoding="utf-8") as handle:
-            handle.write(json.dumps(_to_jsonable(report), ensure_ascii=False) + "\n")
-
-    def list_stage_reports(self, topic_id: str) -> list[StageReport]:
-        path = self.topics_dir / topic_id / "reports.jsonl"
-        if not path.exists():
-            return []
-        reports = [
-            _stage_report_from_dict(json.loads(line))
-            for line in path.read_text(encoding="utf-8").splitlines()
-            if line.strip()
-        ]
-        reports.sort(key=lambda item: item.generated_at, reverse=True)
-        return reports
-
-    def save_topic_chat_session(self, session: ChatSession) -> None:
-        path = self._topic_chat_session_dir(session.topic_id, session.session_id) / "session.json"
+    def save_space_chat_session(self, session: ChatSession) -> None:
+        path = self._space_chat_session_dir(session.space_id, session.session_id) / "session.json"
         path.parent.mkdir(parents=True, exist_ok=True)
         _write_json(path, _to_jsonable(session))
 
-    def get_topic_chat_session(self, topic_id: str, session_id: str) -> ChatSession | None:
-        path = self._topic_chat_session_dir(topic_id, session_id) / "session.json"
+    def get_space_chat_session(self, space_id: str, session_id: str) -> ChatSession | None:
+        path = self._space_chat_session_dir(space_id, session_id) / "session.json"
         if not path.exists():
             return None
         return _chat_session_from_dict(_read_json(path))
 
-    def save_topic_chat_message(
+    def save_space_chat_message(
         self,
         *,
-        topic_id: str,
+        space_id: str,
         session_id: str,
         message: ChatMessage,
     ) -> None:
-        messages_dir = self._topic_chat_session_dir(topic_id, session_id) / "messages"
+        messages_dir = self._space_chat_session_dir(space_id, session_id) / "messages"
         messages_dir.mkdir(parents=True, exist_ok=True)
         message_id = f"msg_{len(list(messages_dir.glob('*.json'))) + 1:04d}"
         _write_json(messages_dir / f"{message_id}.json", _to_jsonable(message))
 
-    def list_topic_chat_messages(self, topic_id: str, session_id: str) -> list[ChatMessage]:
-        messages_dir = self._topic_chat_session_dir(topic_id, session_id) / "messages"
+    def list_space_chat_messages(self, space_id: str, session_id: str) -> list[ChatMessage]:
+        messages_dir = self._space_chat_session_dir(space_id, session_id) / "messages"
         if not messages_dir.exists():
             return []
-        messages = [
+        return [
             _chat_message_from_dict(_read_json(path))
             for path in sorted(messages_dir.glob("*.json"))
         ]
-        return messages
 
-    def _topic_chat_session_dir(self, topic_id: str, session_id: str) -> Path:
-        return self.topics_dir / topic_id / "chat" / session_id
+    def save_space_chat_tool_trace(
+        self,
+        *,
+        space_id: str,
+        session_id: str,
+        trace: dict[str, Any],
+    ) -> None:
+        traces_dir = self._space_chat_session_dir(space_id, session_id) / "tool_traces"
+        traces_dir.mkdir(parents=True, exist_ok=True)
+        trace_id = str(trace["trace_id"])
+        _write_json(traces_dir / f"{trace_id}.json", trace)
+
+    def list_space_chat_tool_traces(self, space_id: str, session_id: str) -> list[dict[str, Any]]:
+        traces_dir = self._space_chat_session_dir(space_id, session_id) / "tool_traces"
+        if not traces_dir.exists():
+            return []
+        return [_read_json(path) for path in sorted(traces_dir.glob("*.json"))]
+
+    def _space_chat_session_dir(self, space_id: str, session_id: str) -> Path:
+        return self.spaces_dir / space_id / "chat" / session_id
 
 
 def _write_json(path: Path, payload: dict[str, Any]) -> None:
@@ -262,13 +335,23 @@ def _parse_datetime(value: str | datetime) -> datetime:
     return datetime.fromisoformat(value)
 
 
-def _topic_from_dict(data: dict[str, Any]) -> Topic:
-    # 读取时显式回填领域对象，保证上层始终处理 Topic/Source，而不是原始 dict。
-    return Topic(
-        topic_id=data["topic_id"],
+def _space_from_dict(data: dict[str, Any]) -> Space:
+    return Space(
+        space_id=data["space_id"],
         name=data["name"],
         description=data.get("description", ""),
-        tags=list(data.get("tags", [])),
+        created_at=_parse_datetime(data["created_at"]),
+        updated_at=_parse_datetime(data["updated_at"]),
+    )
+
+
+def _kb_from_dict(data: dict[str, Any]) -> KB:
+    return KB(
+        kb_id=data["kb_id"],
+        space_id=data["space_id"],
+        name=data["name"],
+        description=data.get("description", ""),
+        is_default=bool(data.get("is_default", False)),
         created_at=_parse_datetime(data["created_at"]),
         updated_at=_parse_datetime(data["updated_at"]),
     )
@@ -277,7 +360,8 @@ def _topic_from_dict(data: dict[str, Any]) -> Topic:
 def _source_from_dict(data: dict[str, Any]) -> Source:
     return Source(
         source_id=data["source_id"],
-        topic_id=data["topic_id"],
+        kb_id=data.get("kb_id", ""),
+        space_id=data.get("space_id", data.get("topic_id", "")),
         source_type=SourceType(data["source_type"]),
         title=data["title"],
         uri=data["uri"],
@@ -334,7 +418,8 @@ def _job_from_dict(data: dict[str, Any]) -> IngestJob:
     return IngestJob(
         job_id=data["job_id"],
         source_id=data["source_id"],
-        topic_id=data["topic_id"],
+        kb_id=data.get("kb_id", ""),
+        space_id=data.get("space_id", data.get("topic_id", "")),
         stage=IngestStage(data["stage"]),
         last_error=data.get("last_error"),
         requested_parse_mode=IngestParseMode(
@@ -353,39 +438,12 @@ def _job_from_dict(data: dict[str, Any]) -> IngestJob:
     )
 
 
-def _topic_memory_from_dict(data: dict[str, Any]) -> TopicMemory:
-    return TopicMemory(
-        topic_id=data["topic_id"],
-        core_concepts=list(data.get("core_concepts", [])),
-        reading_progress=list(data.get("reading_progress", [])),
-        open_questions=list(data.get("open_questions", [])),
-        stage_summaries=list(data.get("stage_summaries", [])),
-        misconceptions=list(data.get("misconceptions", [])),
-        user_preferences=list(data.get("user_preferences", [])),
-        last_updated_at=_parse_datetime(data["last_updated_at"]),
-    )
-
-
-def _stage_report_from_dict(data: dict[str, Any]) -> StageReport:
-    return StageReport(
-        report_id=data["report_id"],
-        topic_id=data["topic_id"],
-        title=data["title"],
-        summary=data["summary"],
-        report_type=data.get("report_type", "stage_report"),
-        key_points=list(data.get("key_points", [])),
-        open_questions=list(data.get("open_questions", [])),
-        source_ids=list(data.get("source_ids", [])),
-        citations=list(data.get("citations", [])),
-        generated_at=data["generated_at"],
-    )
-
-
 def _chat_session_from_dict(data: dict[str, Any]) -> ChatSession:
     return ChatSession(
         session_id=data["session_id"],
-        topic_id=data["topic_id"],
+        space_id=data.get("space_id", data.get("topic_id", "")),
         title=data.get("title", ""),
+        messages=[],
         summary=data.get("summary", ""),
         created_at=_parse_datetime(data["created_at"]),
         updated_at=_parse_datetime(data["updated_at"]),

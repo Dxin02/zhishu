@@ -21,14 +21,14 @@ from zhishu.infrastructure.mineru.client import (
     build_local_mineru_service_parser_from_env,
     build_mineru_parser_from_env,
 )
-from zhishu.infrastructure.ragflow.deepdoc_parser import build_ragflow_deepdoc_parser_from_env
 from zhishu.infrastructure.storage.file_store import FileStore
 
 
 def import_source(
     *,
     store: FileStore,
-    topic_id: str,
+    space_id: str,
+    kb_id: str,
     source_type: SourceType,
     title: str,
     uri: str | None = None,
@@ -37,11 +37,14 @@ def import_source(
     tags: list[str] | None = None,
     metadata: dict[str, str] | None = None,
     pdf_parser: Any | None = None,
+    embedding_provider: Any | None = None,
+    vector_store: Any | None = None,
 ) -> tuple[Source, IngestJob]:
     source_id = new_id("src")
     source = Source(
         source_id=source_id,
-        topic_id=topic_id,
+        kb_id=kb_id,
+        space_id=space_id,
         source_type=source_type,
         title=title,
         uri=_default_uri(source_id=source_id, source_type=source_type, uri=uri),
@@ -56,18 +59,31 @@ def import_source(
     job = IngestJob(
         job_id=new_id("job"),
         source_id=source_id,
-        topic_id=topic_id,
+        kb_id=kb_id,
+        space_id=space_id,
         requested_parse_mode=IngestParseMode.PRECISE_PREFERRED,
     )
     store.save_source(source)
     store.save_job(job)
-    return _run_import(
+    source, job = _run_import(
         store=store,
         source=source,
         job=job,
         content=content,
         pdf_parser=pdf_parser,
     )
+    if embedding_provider is not None and vector_store is not None:
+        source, job = _auto_index_source(
+            store=store,
+            source=source,
+            job=job,
+            embedding_provider=embedding_provider,
+            vector_store=vector_store,
+        )
+    elif job.stage == IngestStage.CHUNKING:
+        source.status = SourceStatus.PROCESSING
+        store.save_source(source)
+    return source, job
 
 
 def retry_source_import(
@@ -88,7 +104,7 @@ def retry_source_import(
         raise ValueError(f"Source not resumable from stage '{job.stage.value}'")
 
     # 状态恢复只允许从 source 真相源重新跑，避免半路复用旧中间产物造成 source/job 不一致。
-    transition_job(job, IngestStage.FETCHED, clear_error=True)
+    transition_job(job, IngestStage.PARSING, clear_error=True)
     store.save_job(job)
     return _run_import(
         store=store,
@@ -129,7 +145,7 @@ def _run_import(
                 store=store,
                 path=_source_path(source.uri),
                 source_id=source.source_id,
-                topic_id=source.topic_id,
+                topic_id=source.kb_id,
                 parser=pdf_parser or build_pdf_parser_from_env(),
                 job=job,
                 tags=source.tags,
@@ -168,7 +184,7 @@ def build_pdf_parser_from_env():
                 "ZHISHU_MINERU_FORCE_LIGHTWEIGHT": settings.mineru_force_lightweight,
             }
         )
-    return build_ragflow_deepdoc_parser_from_env()
+    raise RuntimeError(f"Unsupported ZHISHU_PDF_PARSER_BACKEND '{backend}'")
 
 
 def _import_markdown_or_web(
@@ -183,28 +199,49 @@ def _import_markdown_or_web(
         raise ValueError("Source content is required")
 
     if job.stage == IngestStage.CREATED:
-        transition_job(job, IngestStage.FETCHED, clear_error=True)
+        transition_job(job, IngestStage.PARSING, clear_error=True)
         store.save_job(job)
 
     if source_type == SourceType.MARKDOWN:
         document = normalize_markdown(source=source, content=content)
     else:
         document = normalize_web_html(source=source, html_body=content)
-    transition_job(job, IngestStage.PARSED, clear_error=True)
+    transition_job(job, IngestStage.CHUNKING, clear_error=True)
     store.save_job(job)
-
-    transition_job(job, IngestStage.NORMALIZED, clear_error=True)
     # 统一把 parser / site_name / parse_path 等规范化元信息回写到 source，
     # 这样 source 列表和 job 调试不必再反查 document 才知道这份资料是怎么进来的。
     source.metadata = {**source.metadata, **document.metadata}
     chunks = build_chunks(source=source, document=document)
     store.write_document_artifacts(source_id=source.source_id, document=document)
     store.save_chunks(source.source_id, chunks)
-    transition_job(job, IngestStage.CHUNKED, clear_error=True)
-
-    # 兼容现有 markdown/web API 行为：source 继续展示 completed；job 记录真实 ingest 边界。
-    source.status = SourceStatus.COMPLETED
+    source.status = SourceStatus.PROCESSING
     store.save_source(source)
+    store.save_job(job)
+    return source, job
+
+
+def _auto_index_source(
+    *,
+    store: FileStore,
+    source: Source,
+    job: IngestJob,
+    embedding_provider: Any,
+    vector_store: Any,
+) -> tuple[Source, IngestJob]:
+    from zhishu.application.retrieval.indexing import index_source_chunks
+
+    transition_job(job, IngestStage.EMBEDDING, clear_error=True)
+    store.save_job(job)
+    transition_job(job, IngestStage.INDEXING, clear_error=True)
+    store.save_job(job)
+    index_source_chunks(
+        store=store,
+        source_id=source.source_id,
+        embedding_provider=embedding_provider,
+        vector_store=vector_store,
+    )
+    source = store.get_source(source.source_id) or source
+    transition_job(job, IngestStage.COMPLETED, clear_error=True)
     store.save_job(job)
     return source, job
 
