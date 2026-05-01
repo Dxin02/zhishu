@@ -156,7 +156,7 @@ def parse_args() -> argparse.Namespace:
         default=[],
         help="聊天问题；可重复传；不传则进入交互模式",
     )
-    parser.add_argument("--mode", choices=["lexical", "milvus", "auto"], default="lexical")
+    parser.add_argument("--mode", choices=["lexical", "milvus", "auto"], default="milvus")
     parser.add_argument(
         "--llm",
         choices=["fake", "openai"],

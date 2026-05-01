@@ -94,7 +94,7 @@ class RetrievePreviewRequest(BaseModel):
     kb_ids: list[str] = Field(default_factory=list)
     tags: list[str] = Field(default_factory=list)
     source_ids: list[str] = Field(default_factory=list)
-    retrieval_mode: Literal["lexical", "milvus", "auto"] = "lexical"
+    retrieval_mode: Literal["lexical", "milvus", "auto"] = "milvus"
 
 
 class IngestJobAttemptResponse(BaseModel):
@@ -133,6 +133,7 @@ class ChatRequest(BaseModel):
     kb_ids: list[str] = Field(default_factory=list)
     tags: list[str] = Field(default_factory=list)
     source_ids: list[str] = Field(default_factory=list)
+    retrieval_mode: Literal["lexical", "milvus", "auto"] = "milvus"
 
 
 class ChatMessageResponse(BaseModel):

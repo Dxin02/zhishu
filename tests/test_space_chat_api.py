@@ -6,6 +6,7 @@ from apps.api.main import create_app
 from zhishu.api.dependencies import get_agent_loop, get_file_store
 from zhishu.domain.chunks import Chunk
 from zhishu.domain.sources import Source, SourceStatus, SourceType
+from zhishu.infrastructure.vectorstore.milvus import MilvusConfigurationError
 from zhishu.infrastructure.storage.file_store import FileStore
 
 
@@ -105,6 +106,7 @@ def test_space_chat_returns_grounded_answer_and_persists_history(tmp_path) -> No
     assert payload["answer"] == "Attention helps long-context modeling."
     assert payload["tool_traces"][0]["tool_name"] == "retrieve_knowledge"
     agent_loop.run_space_turn.assert_awaited_once()
+    assert agent_loop.run_space_turn.await_args.kwargs["retrieval_mode"] == "milvus"
     messages = store.list_space_chat_messages(space.space_id, "session_001")
     assert [message.role for message in messages] == ["user", "assistant"]
     assert messages[-1].metadata["tool_trace_ids"] == "trace_0001"
@@ -136,3 +138,33 @@ def test_space_chat_sessions_list_and_detail_restore_history(tmp_path) -> None:
         "user",
         "assistant",
     ]
+
+
+def test_space_chat_can_override_retrieval_mode(tmp_path) -> None:
+    client, _store, space, kb, agent_loop = _build_space_chat_client(tmp_path)
+
+    response = client.post(
+        f"/api/spaces/{space.space_id}/chat",
+        json={
+            "query": "attention",
+            "session_id": "session_auto",
+            "kb_ids": [kb.kb_id],
+            "retrieval_mode": "auto",
+        },
+    )
+
+    assert response.status_code == 200
+    assert agent_loop.run_space_turn.await_args.kwargs["retrieval_mode"] == "auto"
+
+
+def test_space_chat_surfaces_milvus_configuration_errors(tmp_path) -> None:
+    client, _store, space, kb, agent_loop = _build_space_chat_client(tmp_path)
+    agent_loop.run_space_turn.side_effect = MilvusConfigurationError("Milvus is unavailable")
+
+    response = client.post(
+        f"/api/spaces/{space.space_id}/chat",
+        json={"query": "attention", "session_id": "session_fail", "kb_ids": [kb.kb_id]},
+    )
+
+    assert response.status_code == 503
+    assert response.json()["detail"] == "Milvus is unavailable"

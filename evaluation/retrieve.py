@@ -11,7 +11,15 @@ from pathlib import Path
 
 from evaluation.common import append_log, bootstrap_env, load_manifest, prepare_run_dir, write_json
 from zhishu.application.retrieval.preview import preview_space_retrieval
+from zhishu.infrastructure.embeddings.openai_provider import (
+    EmbeddingConfigurationError,
+    build_embedding_provider_from_env,
+)
 from zhishu.infrastructure.storage.file_store import FileStore
+from zhishu.infrastructure.vectorstore.milvus import (
+    MilvusConfigurationError,
+    build_milvus_adapter_from_env,
+)
 
 
 def main() -> None:
@@ -28,6 +36,17 @@ def main() -> None:
     store = FileStore(workspace_dir)
     run_dir = prepare_run_dir(name=args.name or "retrieve")
     log_path = run_dir / "inspect.log"
+    embedding_provider = None
+    vector_store = None
+    fallback_reason = None
+    if args.mode in {"milvus", "auto"}:
+        try:
+            embedding_provider = build_embedding_provider_from_env()
+            vector_store = build_milvus_adapter_from_env()
+        except (EmbeddingConfigurationError, MilvusConfigurationError) as exc:
+            if args.mode == "milvus":
+                raise
+            fallback_reason = str(exc)
 
     queries = args.query or []
     if not queries:
@@ -42,6 +61,9 @@ def main() -> None:
             query=query,
             top_k=args.top_k,
             retrieval_mode=args.mode,
+            embedding_provider=embedding_provider,
+            vector_store=vector_store,
+            fallback_reason=fallback_reason,
         )
         result_path = run_dir / f"query-{index:02d}.json"
         write_json(result_path, payload)
@@ -103,7 +125,7 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument("--space-id", default="", help="可选；覆盖 manifest 里的 space_id")
     parser.add_argument("--kb-id", default="", help="可选；只检索某个 kb")
     parser.add_argument("--query", action="append", default=[], help="检索问题；可重复传")
-    parser.add_argument("--mode", choices=["lexical", "milvus", "auto"], default="lexical")
+    parser.add_argument("--mode", choices=["lexical", "milvus", "auto"], default="milvus")
     parser.add_argument("--top-k", type=int, default=5, help="每个 query 返回多少条命中")
     parser.add_argument("--name", default="", help="本次验收目录名")
     return parser.parse_args()

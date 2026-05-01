@@ -3,6 +3,7 @@ from __future__ import annotations
 from typing import Any, Awaitable, Callable
 
 from zhishu.application.retrieval.preview import preview_space_retrieval
+from zhishu.infrastructure.vectorstore.milvus import MilvusConfigurationError
 
 ToolExecutor = Callable[..., Awaitable[dict[str, Any]]]
 
@@ -94,7 +95,13 @@ def build_retrieve_knowledge_executor(
     async def execute(**kwargs: Any) -> dict[str, Any]:
         query = str(kwargs["query"])
         top_k = int(kwargs.get("top_k", 5) or 5)
-        retrieval_mode = str(kwargs.get("retrieval_mode") or "lexical")
+        retrieval_mode = str(kwargs.get("retrieval_mode") or "milvus")
+        if retrieval_mode == "milvus" and (
+            embedding_provider is None or vector_store is None
+        ):
+            raise MilvusConfigurationError(
+                "Milvus retrieval requires embedding_provider and vector_store"
+            )
         preview = preview_space_retrieval(
             store=store,
             space_id=str(kwargs["space_id"]),

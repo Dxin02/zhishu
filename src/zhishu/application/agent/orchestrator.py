@@ -84,7 +84,7 @@ class ControlledAgentLoop:
         kb_ids: list[str] | None,
         tags: list[str] | None = None,
         source_ids: list[str] | None,
-        retrieval_mode: str = "lexical",
+        retrieval_mode: str = "milvus",
         top_k: int = 5,
     ) -> SpaceTurnResult:
         tool_definitions = self.tool_registry.list_tool_definitions()

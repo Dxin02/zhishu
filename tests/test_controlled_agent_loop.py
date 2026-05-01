@@ -102,6 +102,7 @@ async def test_controlled_agent_loop_uses_history_summary_and_tool_results() -> 
 
     async def execute_retrieval(**kwargs):
         assert kwargs["query"] == "主观能动性和客观规律性的关系"
+        assert kwargs["retrieval_mode"] == "milvus"
         return {
             "rewritten_query": "主观能动性 客观规律性 关系",
             "citations": [

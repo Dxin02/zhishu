@@ -65,7 +65,7 @@ async def chat_in_space(
     tags: list[str] | None = None,
     source_ids: list[str] | None = None,
     session_id: str | None = None,
-    retrieval_mode: str = "lexical",
+    retrieval_mode: str = "milvus",
 ) -> dict[str, Any]:
     resolved_session_id = _resolve_session_id(session_id)
     now = utc_now()

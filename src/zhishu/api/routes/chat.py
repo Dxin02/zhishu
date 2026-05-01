@@ -9,7 +9,9 @@ from zhishu.application.chat.space_chat import (
     get_space_chat_session_detail,
     list_space_chat_sessions,
 )
+from zhishu.infrastructure.embeddings.openai_provider import EmbeddingConfigurationError
 from zhishu.infrastructure.storage.file_store import FileStore
+from zhishu.infrastructure.vectorstore.milvus import MilvusConfigurationError
 
 router = APIRouter(tags=["chat"])
 
@@ -23,17 +25,24 @@ async def space_chat(
 ) -> dict[str, Any]:
     if store.get_space(space_id) is None:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Space not found")
-    return await chat_in_space(
-        store=store,
-        space_id=space_id,
-        query=payload.query,
-        agent_loop=agent_loop,
-        kb_ids=payload.kb_ids,
-        top_k=payload.top_k,
-        tags=payload.tags,
-        source_ids=payload.source_ids,
-        session_id=payload.session_id,
-    )
+    try:
+        return await chat_in_space(
+            store=store,
+            space_id=space_id,
+            query=payload.query,
+            agent_loop=agent_loop,
+            kb_ids=payload.kb_ids,
+            top_k=payload.top_k,
+            tags=payload.tags,
+            source_ids=payload.source_ids,
+            session_id=payload.session_id,
+            retrieval_mode=payload.retrieval_mode,
+        )
+    except (EmbeddingConfigurationError, MilvusConfigurationError) as exc:
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail=str(exc),
+        ) from exc
 
 
 @router.get("/spaces/{space_id}/chat/sessions", response_model=list[ChatSessionResponse])
