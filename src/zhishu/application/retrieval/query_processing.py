@@ -66,6 +66,11 @@ def rerank_candidates(
             query=query,
             section_path=candidate.get("section_path", []),
         )
+        structure_penalty = _structure_penalty(
+            query=query,
+            text=text,
+            section_path=candidate.get("section_path", []),
+        )
         rerank_score = (
             float(candidate.get("score", 0.0) or 0.0)
             + query_match * 0.35
@@ -73,6 +78,7 @@ def rerank_candidates(
             + child_bonus
             + path_bonus
             + section_prior
+            + structure_penalty
             + min(keyword_hits, 6) * 0.015
             - rank * 0.0001
         )
@@ -85,6 +91,7 @@ def rerank_candidates(
             "path_bonus": round(path_bonus, 4),
             "child_bonus": round(child_bonus, 4),
             "section_prior": round(section_prior, 4),
+            "structure_penalty": round(structure_penalty, 4),
         }
         reranked.append(payload)
     reranked.sort(
@@ -222,6 +229,38 @@ def _path_bonus(*, query: str, section_path: list[str] | Any) -> float:
     if _is_explanatory_query(query) and depth > 4:
         bonus -= min(depth - 4, 4) * 0.05
     return bonus
+
+
+def _structure_penalty(*, query: str, text: str, section_path: list[str] | Any) -> float:
+    joined_path = " ".join(str(item) for item in section_path or []).lower()
+    lowered_text = (text or "").lower()
+    penalty = 0.0
+
+    # 代码/安装/下载型块常常在解释类问题里被高频通用词误抬分，需要额外压制。
+    setup_markers = (
+        "pip install",
+        "from ",
+        "import ",
+        "snapshot_download",
+        "model_id",
+        "cache_dir",
+        "in [ ]",
+        "# !",
+    )
+    setup_path_markers = (
+        "下载",
+        "安装",
+        "权重",
+        "embedding",
+        "modelscope",
+    )
+    code_marker_hits = sum(marker in lowered_text for marker in setup_markers)
+    path_marker_hits = sum(marker in joined_path for marker in setup_path_markers)
+
+    if _is_explanatory_query(query):
+        penalty -= code_marker_hits * 0.06
+        penalty -= min(path_marker_hits, 3) * 0.05
+    return penalty
 
 
 def _is_problem_query(query: str) -> bool:

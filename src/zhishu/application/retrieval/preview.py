@@ -481,9 +481,9 @@ def _merge_ranked_hits(
 
 def _hit_sort_key(hit: dict[str, Any]) -> tuple[float, float, float]:
     return (
+        float(hit.get("rerank_score", hit.get("score", 0.0)) or 0.0),
         float(hit.get("score", 0.0) or 0.0),
         float(hit.get("vector_similarity", 0.0) or 0.0),
-        float(hit.get("term_similarity", 0.0) or 0.0),
     )
 
 
