@@ -141,3 +141,44 @@ def test_rerank_candidates_demotes_setup_chunks_even_when_base_score_is_higher()
     )
 
     assert reranked[-1]["chunk_id"] == "download"
+
+
+def test_rerank_candidates_demotes_display_sections_for_explanatory_queries() -> None:
+    candidates = [
+        {
+            "chunk_id": "display",
+            "text": "部分内容展示：\n4.1.1.2.1\n气机阻滞证 syndrome/pattern of obstructed qi movement\n4.1.1.2.1.1\n气机郁滞证 syndrome/pattern of qi activity stagnation",
+            "title": "RAG 项目实战",
+            "section_path": [
+                "五、构建中医临床诊疗术语证候问答",
+                "1. 语料准备",
+                "部分内容展示：",
+            ],
+            "metadata": {
+                "content_ltks": "部分 内容 展示 气机阻滞证 syndrome pattern obstructed qi movement 气机郁滞证 syndrome pattern qi activity stagnation",
+                "content_sm_ltks": "部分 内容 展示 气机阻滞证 syndrome pattern obstructed qi movement 气机郁滞证 syndrome pattern qi activity stagnation",
+                "path_text": "五、构建中医临床诊疗术语证候问答 > 1. 语料准备 > 部分内容展示：",
+            },
+            "score": 0.6948,
+        },
+        {
+            "chunk_id": "definition",
+            "text": "2. 什么是 RAG？\nRAG（Retrieval Augmented Generation）顾名思义，通过检索的方法来增强生成模型的能力。",
+            "title": "RAG 项目实战",
+            "section_path": ["2. 什么是 RAG？"],
+            "metadata": {
+                "content_ltks": "rag retrieval augmented generation 通过 检索 方法 增强 生成 模型 能力",
+                "content_sm_ltks": "rag retrieval augmented generation 通过 检索 方法 增强 生成 模型 能力",
+                "path_text": "2. 什么是 RAG？",
+            },
+            "score": 0.7844,
+        },
+    ]
+
+    reranked = rerank_candidates(
+        query="资料不多的前提下，继续解释它为什么能缓解大模型局限性。",
+        query_keywords=["资料", "不多", "继续", "解释", "为什么", "缓解", "大模型", "局限性"],
+        candidates=candidates,
+    )
+
+    assert reranked[0]["chunk_id"] == "definition"

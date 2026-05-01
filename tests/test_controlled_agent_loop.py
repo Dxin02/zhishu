@@ -303,3 +303,56 @@ def test_select_related_hits_prefers_same_section_as_primary_citation() -> None:
     related = select_related_hits(preview, citations=citations, limit=2)
 
     assert [item["chunk_id"] for item in related] == ["chunk_002"]
+
+
+def test_select_citations_prefers_conceptual_hits_over_setup_and_display_noise() -> None:
+    from zhishu.application.agent.tools import select_citations
+
+    preview = {
+        "reranked_hits": [
+            {
+                "chunk_id": "chunk_concept",
+                "source_id": "src_001",
+                "title": "RAG 项目实战",
+                "section_path": ["一、RAG 技术概述", "1. 大模型目前固有的局限性"],
+                "citation_anchor": "p1#b0005",
+                "snippet": "大语言模型（LLM）是概率生成系统",
+                "score": 0.85,
+            },
+            {
+                "chunk_id": "chunk_trace",
+                "source_id": "src_001",
+                "title": "RAG 项目实战",
+                "section_path": ["七、追踪哪些文档片段被检索", "八、RAG 检索底层实现细节"],
+                "citation_anchor": "p5#b0111",
+                "snippet": "为什么大模型能够根据检索出的文档片段进行回复？",
+                "score": 0.80,
+            },
+            {
+                "chunk_id": "chunk_display",
+                "source_id": "src_001",
+                "title": "RAG 项目实战",
+                "section_path": ["五、构建中医临床诊疗术语证候问答", "1. 语料准备", "部分内容展示："],
+                "citation_anchor": "p3#b0049",
+                "snippet": "部分内容展示：4.1.1.2.1 气机阻滞证 ...",
+                "score": 0.69,
+            },
+            {
+                "chunk_id": "chunk_setup",
+                "source_id": "src_001",
+                "title": "RAG 项目实战",
+                "section_path": ["四、模型下载", "4.1 下载 Embedding 模型权重"],
+                "citation_anchor": "p2#b0033",
+                "snippet": "pip install modelscope",
+                "score": 0.68,
+            },
+        ]
+    }
+
+    citations = select_citations(preview, top_k=4)
+
+    assert [item["chunk_id"] for item in citations] == [
+        "chunk_concept",
+        "chunk_trace",
+        "chunk_display",
+    ]

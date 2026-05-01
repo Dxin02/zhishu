@@ -35,6 +35,8 @@ def select_citations(preview: dict[str, Any], *, top_k: int) -> list[dict[str, A
     selected: list[dict[str, Any]] = []
     seen_chunk_ids: set[str] = set()
     for row in rows:
+        if _should_skip_citation_row(row):
+            continue
         chunk_id = str(row.get("chunk_id") or "").strip()
         if not chunk_id or chunk_id in seen_chunk_ids:
             continue
@@ -84,6 +86,29 @@ def select_related_hits(
             if len(related) >= limit:
                 return related
     return related
+
+
+def _should_skip_citation_row(row: dict[str, Any]) -> bool:
+    section_path = " ".join(str(item) for item in (row.get("section_path") or []))
+    snippet = str(row.get("snippet") or row.get("text") or "")
+    lowered_path = section_path.lower()
+    lowered_snippet = snippet.lower()
+
+    setup_path_markers = ("模型下载", "下载", "安装", "embedding 模型权重")
+    setup_snippet_markers = (
+        "pip install",
+        "snapshot_download",
+        "from modelscope import",
+        "cache_dir",
+        "model_id",
+    )
+    if any(marker in section_path for marker in setup_path_markers):
+        return True
+    if any(marker in lowered_snippet for marker in setup_snippet_markers):
+        return True
+    if "embedding" in lowered_path and "下载" in section_path:
+        return True
+    return False
 
 
 def build_retrieve_knowledge_executor(
