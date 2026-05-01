@@ -1,6 +1,7 @@
 # Local workbench and runtime state
 .artifacts/
 !.artifacts/README.md
+.worktrees/
 .codex
 .codex/
 .zhishu/
