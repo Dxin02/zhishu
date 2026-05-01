@@ -116,15 +116,18 @@ class ContextBuilder:
         tool_result: dict[str, Any],
     ) -> list[dict[str, str]]:
         citations = tool_result.get("citations") or []
+        related_hits = tool_result.get("related_hits") or []
         rewritten_query = str(tool_result.get("rewritten_query") or query)
         return [
             {
                 "role": "system",
                 "content": "\n".join(
                     [
-                        "你是知枢的资料精读助手。你只能依据给定证据回答。",
-                        "证据不足时必须明确说明“当前资料不足以支持这个回答”。",
-                        "不要补充证据之外的外部知识。",
+                        "你是知枢的资料精读助手。",
+                        "回答时先给出资料直接支持的结论，并优先引用当前证据。",
+                        "如果资料较少但问题仍值得继续解释，可以再给出基于现有资料的解释性补充。",
+                        "解释性补充必须和资料内结论明确区分，不要把解释性补充伪装成资料原文结论。",
+                        "如果资料连核心结论都不足，请明确说明“当前资料不足以直接支持完整回答”。",
                         f"allowed_tools: {', '.join(tool['name'] for tool in tools)}",
                     ]
                 ),
@@ -142,6 +145,8 @@ class ContextBuilder:
                         f"检索改写: {rewritten_query}",
                         "可用证据:",
                         self._render_evidence(citations),
+                        "补充上下文:",
+                        self._render_related_hits(related_hits),
                     ]
                 ),
             },
@@ -178,3 +183,21 @@ class ContextBuilder:
                 continue
             rows.append(f"{role}: {content}")
         return "\n".join(rows) if rows else "(none)"
+
+    def _render_related_hits(self, related_hits: list[dict[str, Any]]) -> str:
+        rows = []
+        for index, item in enumerate(related_hits[:2], start=1):
+            section_path = item.get("section_path") or []
+            rows.append(
+                "\n".join(
+                    [
+                        f"[{index}] title: {item.get('title') or '(untitled)'}",
+                        (
+                            "section_path: "
+                            f"{' > '.join(section_path) if section_path else '(root)'}"
+                        ),
+                        f"snippet: {item.get('snippet') or ''}",
+                    ]
+                )
+            )
+        return "\n\n".join(rows) if rows else "(none)"

@@ -54,6 +54,37 @@ def select_citations(preview: dict[str, Any], *, top_k: int) -> list[dict[str, A
     return selected
 
 
+def select_related_hits(
+    preview: dict[str, Any],
+    *,
+    citations: list[dict[str, Any]],
+    limit: int = 2,
+) -> list[dict[str, Any]]:
+    selected_ids = {str(item.get("chunk_id") or "") for item in citations}
+    primary_section = list((citations[0].get("section_path") or [])) if citations else []
+    related: list[dict[str, Any]] = []
+    for key in ("reranked_hits", "sparse_hits", "dense_hits"):
+        for row in preview.get(key) or []:
+            chunk_id = str(row.get("chunk_id") or "").strip()
+            if not chunk_id or chunk_id in selected_ids:
+                continue
+            row_section = list(row.get("section_path") or [])
+            if primary_section and row_section != primary_section:
+                continue
+            related.append(
+                {
+                    "chunk_id": chunk_id,
+                    "title": row.get("title", ""),
+                    "section_path": row_section,
+                    "snippet": row.get("snippet", ""),
+                    "score": row.get("score", 0.0),
+                }
+            )
+            if len(related) >= limit:
+                return related
+    return related
+
+
 def build_retrieve_knowledge_executor(
     *,
     store,
@@ -77,9 +108,11 @@ def build_retrieve_knowledge_executor(
             vector_store=vector_store,
         )
         citations = select_citations(preview, top_k=top_k)
+        related_hits = select_related_hits(preview, citations=citations, limit=2)
         return {
             "rewritten_query": preview.get("rewritten_query", query),
             "citations": citations,
+            "related_hits": related_hits,
             "retrieval": preview_to_retrieval(preview, citations),
             "preview": preview,
         }

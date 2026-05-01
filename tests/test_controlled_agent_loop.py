@@ -180,3 +180,125 @@ async def test_controlled_agent_loop_can_answer_without_tool_for_ack_turn() -> N
     assert result.answer == "好的，我们继续。"
     assert result.tool_traces == []
     assert result.grounded is False
+
+
+@pytest.mark.asyncio
+async def test_grounded_turn_prompt_allows_explanatory_supplement() -> None:
+    llm = FakeLLM(responses=["answer"])
+
+    async def execute_retrieval(**kwargs):
+        return {
+            "rewritten_query": kwargs["query"],
+            "citations": [
+                {
+                    "source_id": "src_001",
+                    "chunk_id": "chunk_001",
+                    "title": "Transformer",
+                    "section_path": ["Attention"],
+                    "citation_anchor": "b1",
+                    "snippet": "Attention lets the model focus on relevant tokens.",
+                    "score": 0.91,
+                }
+            ],
+            "retrieval": {"mode": "lexical", "used_hit_count": 1},
+        }
+
+    loop = ControlledAgentLoop(
+        llm=llm,
+        tool_registry=AgentToolRegistry(
+            tools={"retrieve_knowledge": RetrieveKnowledgeTool(executor=execute_retrieval)}
+        ),
+    )
+
+    await loop.run_space_turn(
+        space_id="space_ai",
+        session_id="session_001",
+        query="资料不多，继续解释 attention 的作用",
+        history=[],
+        session_summary="",
+        kb_ids=["kb_default"],
+        source_ids=[],
+    )
+
+    rendered = "\n".join(
+        message["content"]
+        for message in llm.calls[-1]
+        if isinstance(message.get("content"), str)
+    )
+    assert "先给出资料直接支持的结论" in rendered
+    assert "再给出基于现有资料的解释性补充" in rendered
+    assert "不要把解释性补充伪装成资料原文结论" in rendered
+
+
+def test_grounded_context_renders_related_hits_for_explanation() -> None:
+    builder = ContextBuilder()
+    messages = builder.build_grounded_space_messages(
+        space_id="space_ai",
+        session_id="session_001",
+        query="继续解释",
+        history=[],
+        session_summary="",
+        tools=[{"name": "retrieve_knowledge"}],
+        tool_result={
+            "rewritten_query": "继续解释",
+            "citations": [
+                {
+                    "source_id": "src_001",
+                    "chunk_id": "chunk_001",
+                    "title": "Transformer",
+                    "section_path": ["Attention"],
+                    "citation_anchor": "b1",
+                    "snippet": "Main citation snippet",
+                    "score": 0.9,
+                }
+            ],
+            "related_hits": [
+                {
+                    "chunk_id": "chunk_002",
+                    "title": "Transformer",
+                    "section_path": ["Attention"],
+                    "snippet": "Neighbor chunk for extra explanation",
+                    "score": 0.5,
+                }
+            ],
+        },
+    )
+
+    rendered = "\n".join(message["content"] for message in messages)
+    assert "补充上下文" in rendered
+    assert "Neighbor chunk for extra explanation" in rendered
+
+
+def test_select_related_hits_prefers_same_section_as_primary_citation() -> None:
+    from zhishu.application.agent.tools import select_related_hits
+
+    preview = {
+        "reranked_hits": [
+            {
+                "chunk_id": "chunk_002",
+                "title": "x02",
+                "section_path": ["34.【马原】唯物论&辩证法"],
+                "snippet": "same-section support",
+                "score": 0.8,
+            },
+            {
+                "chunk_id": "chunk_003",
+                "title": "x02",
+                "section_path": ["37.【思修】中国青年"],
+                "snippet": "cross-section noise",
+                "score": 0.79,
+            },
+        ]
+    }
+    citations = [
+        {
+            "chunk_id": "chunk_001",
+            "title": "x02",
+            "section_path": ["34.【马原】唯物论&辩证法"],
+            "snippet": "primary",
+        }
+    ]
+
+    related = select_related_hits(preview, citations=citations, limit=2)
+
+    assert [item["chunk_id"] for item in related] == ["chunk_002"]
