@@ -58,7 +58,11 @@ def extract_line_records(document: NormalizedDocument) -> list[LineRecord]:
         layout_type = str(block.metadata.get("layout_type", "") or "").strip()
         if group == "noise" or is_layout_noise(layout_type):
             continue
-        is_heading = block.block_type == "heading" or looks_like_heading_layout(layout_type)
+        is_heading = (
+            block.block_type == "heading"
+            or looks_like_heading_layout(layout_type)
+            or looks_like_structural_heading_text(text)
+        )
         records.append(
             LineRecord(
                 block=block,
@@ -94,6 +98,17 @@ def block_group(block: DocumentBlock) -> str:
 def looks_like_heading_layout(layout_type: str) -> bool:
     lowered = layout_type.lower()
     return any(token in lowered for token in ("title", "head"))
+
+
+def looks_like_structural_heading_text(text: str) -> bool:
+    stripped = text.strip()
+    if not stripped or len(stripped) > 80:
+        return False
+    if stripped.startswith("#") and stripped.endswith("#") and len(stripped) > 2:
+        return True
+    if structured_heading_level(stripped) is None:
+        return False
+    return not not_title(stripped)
 
 
 def is_layout_noise(layout_type: str) -> bool:
