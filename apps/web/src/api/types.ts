@@ -1,15 +1,26 @@
-export type Topic = {
-  topic_id: string;
+export type KB = {
+  kb_id: string;
+  space_id: string;
   name: string;
   description: string;
-  tags: string[];
+  is_default: boolean;
   created_at: string;
   updated_at: string;
 };
 
+export type Space = {
+  space_id: string;
+  name: string;
+  description: string;
+  created_at: string;
+  updated_at: string;
+  default_kb?: KB | null;
+};
+
 export type Source = {
   source_id: string;
-  topic_id: string;
+  space_id: string;
+  kb_id: string;
   source_type: "markdown" | "web" | "pdf" | string;
   title: string;
   uri: string;
@@ -37,24 +48,30 @@ export type Chunk = {
 export type RetrieveHit = {
   chunk_id?: string;
   source_id?: string;
+  topic_id?: string;
   title?: string;
   text?: string;
+  snippet?: string;
   score?: number;
   sparse_score?: number;
   dense_score?: number;
   rerank_score?: number;
   citation_anchor?: string;
   section_path?: string[];
+  explanation?: string;
   [key: string]: unknown;
 };
 
 export type RetrievePreview = {
   query?: string;
+  rewritten_query?: string;
   dense_hits?: RetrieveHit[];
   sparse_hits?: RetrieveHit[];
   reranked_hits?: RetrieveHit[];
+  hybrid_hits?: RetrieveHit[];
   filters?: {
-    topic_id?: string;
+    space_id?: string;
+    kb_ids?: string[];
     tags?: string[];
     source_ids?: string[];
   };
@@ -65,7 +82,7 @@ export type RetrievePreview = {
 };
 
 export type ChatResponse = {
-  topic_id?: string;
+  space_id?: string;
   answer?: string;
   content?: string;
   message?: string;
@@ -84,7 +101,7 @@ export type ChatMessageItem = {
 
 export type ChatSession = {
   session_id: string;
-  topic_id: string;
+  space_id: string;
   title: string;
   summary: string;
   created_at: string;
@@ -93,29 +110,4 @@ export type ChatSession = {
 
 export type ChatSessionDetail = ChatSession & {
   messages: ChatMessageItem[];
-};
-
-export type TopicMemory = {
-  topic_id: string;
-  core_concepts?: string[];
-  reading_progress?: string[];
-  open_questions?: string[];
-  stage_summaries?: string[];
-  misconceptions?: string[];
-  user_preferences?: string[];
-  last_updated_at?: string;
-  [key: string]: unknown;
-};
-
-export type Report = {
-  report_id?: string;
-  topic_id?: string;
-  title?: string;
-  summary?: string;
-  content?: string;
-  key_points?: string[];
-  open_questions?: string[];
-  created_at?: string;
-  generated_at?: string;
-  [key: string]: unknown;
 };

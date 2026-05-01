@@ -2,12 +2,9 @@ import type {
   ChatResponse,
   ChatSession,
   ChatSessionDetail,
-  Chunk,
-  Report,
   RetrievePreview,
   Source,
-  Topic,
-  TopicMemory
+  Space,
 } from "./types";
 
 type Fetcher = typeof fetch;
@@ -42,7 +39,7 @@ export class ZhishuApiClient {
   constructor(options: ClientOptions = {}) {
     this.baseUrl = (options.baseUrl ?? import.meta.env.VITE_ZHISHU_API_BASE ?? "/api").replace(
       /\/$/,
-      ""
+      "",
     );
     this.fetcher = options.fetcher ?? fetch;
   }
@@ -51,164 +48,90 @@ export class ZhishuApiClient {
     return this.request<{ status: string; service?: string }>("/health");
   }
 
-  listTopics() {
-    return this.request<Topic[]>("/topics");
+  listSpaces() {
+    return this.request<Space[]>("/spaces");
   }
 
-  createTopic(payload: { name: string; description?: string; tags?: string[] }) {
-    return this.request<Topic>("/topics", { method: "POST", body: payload });
+  createSpace(payload: { name: string; description?: string }) {
+    return this.request<Space>("/spaces", { method: "POST", body: payload });
   }
 
-  listSources(topicId: string) {
-    return this.request<Source[]>(`/topics/${encodeURIComponent(topicId)}/sources`);
+  listSourcesBySpace(spaceId: string) {
+    return this.request<Source[]>(`/spaces/${encodeURIComponent(spaceId)}/sources`);
   }
 
-  importSource(payload: {
-    topic_id: string;
-    source_type: "markdown" | "web";
-    title: string;
-    uri?: string | null;
-    content: string;
-    tags?: string[];
-    metadata?: Record<string, string>;
-  }) {
-    return this.request<Source>("/sources/import", { method: "POST", body: payload });
+  listSourcesByKb(kbId: string) {
+    return this.request<Source[]>(`/kbs/${encodeURIComponent(kbId)}/sources`);
+  }
+
+  importSource(
+    kbId: string,
+    payload: {
+      source_type: "markdown" | "web" | "pdf";
+      title: string;
+      uri?: string | null;
+      content?: string | null;
+      parser_id?: "naive" | "book" | "paper";
+      tags?: string[];
+      metadata?: Record<string, string>;
+    },
+  ) {
+    return this.request<Source>(`/kbs/${encodeURIComponent(kbId)}/sources/import`, {
+      method: "POST",
+      body: payload,
+    });
   }
 
   deleteSource(sourceId: string) {
     return this.request<void>(`/sources/${encodeURIComponent(sourceId)}`, { method: "DELETE" });
   }
 
-  indexSource(sourceId: string) {
-    return this.request<{ indexed_chunk_count: number; collection_name: string }>(
-      `/sources/${encodeURIComponent(sourceId)}/index`,
-      { method: "POST", body: {} }
-    );
-  }
-
-  getChunks(sourceId: string) {
-    return this.request<Chunk[]>(`/sources/${encodeURIComponent(sourceId)}/chunks`);
-  }
-
-  retrievePreview(topicId: string, payload: {
-    query: string;
-    top_k: number;
-    source_ids?: string[];
-    retrieval_mode?: "lexical" | "milvus" | "auto";
-  }) {
+  retrievePreview(
+    spaceId: string,
+    payload: {
+      query: string;
+      top_k: number;
+      kb_ids?: string[];
+      source_ids?: string[];
+      retrieval_mode?: "lexical" | "milvus" | "auto";
+    },
+  ) {
     return this.request<RetrievePreview>(
-      `/topics/${encodeURIComponent(topicId)}/retrieve-preview`,
-      { method: "POST", body: payload }
+      `/spaces/${encodeURIComponent(spaceId)}/retrieve-preview`,
+      { method: "POST", body: payload },
     );
   }
 
-  chat(topicId: string, payload: { query: string; session_id?: string; top_k?: number }) {
-    return this.request<ChatResponse>(`/topics/${encodeURIComponent(topicId)}/chat`, {
+  chat(
+    spaceId: string,
+    payload: {
+      query: string;
+      session_id?: string;
+      kb_ids?: string[];
+      top_k?: number;
+    },
+  ) {
+    return this.request<ChatResponse>(`/spaces/${encodeURIComponent(spaceId)}/chat`, {
       method: "POST",
-      body: payload
+      body: payload,
     });
   }
 
-  listChatSessions(topicId: string) {
-    return this.request<ChatSession[]>(`/topics/${encodeURIComponent(topicId)}/chat/sessions`);
+  listChatSessions(spaceId: string) {
+    return this.request<ChatSession[]>(`/spaces/${encodeURIComponent(spaceId)}/chat/sessions`);
   }
 
-  getChatSession(topicId: string, sessionId: string) {
+  getChatSession(spaceId: string, sessionId: string) {
     return this.request<ChatSessionDetail>(
-      `/topics/${encodeURIComponent(topicId)}/chat/sessions/${encodeURIComponent(sessionId)}`
+      `/spaces/${encodeURIComponent(spaceId)}/chat/sessions/${encodeURIComponent(sessionId)}`,
     );
-  }
-
-  memory(topicId: string) {
-    return this.request<TopicMemory>(`/topics/${encodeURIComponent(topicId)}/memory`);
-  }
-
-  refreshMemory(topicId: string) {
-    return this.request<TopicMemory>(`/topics/${encodeURIComponent(topicId)}/memory/refresh`, {
-      method: "POST",
-      body: {}
-    });
-  }
-
-  reports(topicId: string) {
-    return this.request<Report[]>(`/topics/${encodeURIComponent(topicId)}/reports`);
-  }
-
-  generateReport(topicId: string) {
-    return this.request<Report>(`/topics/${encodeURIComponent(topicId)}/reports/generate`, {
-      method: "POST",
-      body: {}
-    });
-  }
-
-  async streamChat(
-    topicId: string,
-    payload: { query: string; session_id?: string; top_k?: number },
-    onToken: (token: string) => void
-  ): Promise<ChatResponse> {
-    const response = await this.fetcher(this.url(`/topics/${encodeURIComponent(topicId)}/chat/stream`), {
-      method: "POST",
-      headers: { Accept: "text/event-stream", "Content-Type": "application/json" },
-      body: JSON.stringify(payload)
-    });
-    if (!response.ok || !response.body) {
-      throw await this.toApiError(response);
-    }
-
-    const decoder = new TextDecoder();
-    const reader = response.body.getReader();
-    let buffer = "";
-    let answer = "";
-    let sessionId = payload.session_id;
-    let citations: ChatResponse["citations"] = [];
-
-    while (true) {
-      const { done, value } = await reader.read();
-      if (done) break;
-      buffer += decoder.decode(value, { stream: true });
-      const events = buffer.split("\n\n");
-      buffer = events.pop() ?? "";
-      for (const event of events) {
-        let eventName = "message";
-        for (const line of event.split("\n")) {
-          if (line.startsWith("event:")) {
-            eventName = line.slice(6).trim();
-            continue;
-          }
-          if (!line.startsWith("data:")) continue;
-          const raw = line.slice(5).trim();
-          if (!raw || raw === "[DONE]") continue;
-          try {
-            const data = JSON.parse(raw) as Record<string, unknown>;
-            const token = String(data.token ?? data.text ?? data.delta ?? data.content ?? "");
-            if (typeof data.session_id === "string") sessionId = data.session_id;
-            if (eventName === "citations" && Array.isArray(data.citations)) {
-              citations = data.citations as ChatResponse["citations"];
-            }
-            if (eventName === "done") {
-              answer = String(data.answer ?? answer);
-              if (typeof data.session_id === "string") sessionId = data.session_id;
-              if (Array.isArray(data.citations)) citations = data.citations as ChatResponse["citations"];
-            } else if (token) {
-              answer += token;
-              onToken(token);
-            }
-          } catch {
-            answer += raw;
-            onToken(raw);
-          }
-        }
-      }
-    }
-
-    return { answer, session_id: sessionId, citations };
   }
 
   private async request<T>(path: string, options: RequestOptions = {}): Promise<T> {
     const init: RequestInit = {
       method: options.method ?? "GET",
       headers: { Accept: "application/json" },
-      signal: options.signal
+      signal: options.signal,
     };
     if (options.body !== undefined) {
       init.headers = { ...init.headers, "Content-Type": "application/json" };

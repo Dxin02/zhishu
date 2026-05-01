@@ -39,25 +39,23 @@ class ControlledAgentLoop:
         )
         return await self.llm.complete(messages)
 
-    async def answer_topic_chat(
+    async def answer_space_chat(
         self,
         *,
-        topic_id: str,
+        space_id: str,
         session_id: str,
         query: str,
         rewritten_query: str,
-        memory: Any,
         evidence: list[dict[str, Any]],
     ) -> str:
         intent = self.intent_router.route(query)
-        messages = self.context_builder.build_topic_chat_messages(
-            topic_id=topic_id,
+        messages = self.context_builder.build_space_chat_messages(
+            space_id=space_id,
             session_id=session_id,
             query=query,
             rewritten_query=rewritten_query,
             intent=intent,
             tools=self.tool_registry.list_tools(),
-            memory=memory,
             evidence=evidence,
         )
         return await self.llm.complete(messages)

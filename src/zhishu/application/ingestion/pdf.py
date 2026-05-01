@@ -57,8 +57,13 @@ def ingest_pdf_file(
     - 后续检索和引用使用
     """
 
-    ingest_job = job or IngestJob(job_id=f"job_{source_id}", source_id=source_id, topic_id=topic_id)
-    transition_job(ingest_job, IngestStage.FETCHED, clear_error=True)
+    ingest_job = job or IngestJob(
+        job_id=f"job_{source_id}",
+        source_id=source_id,
+        kb_id=topic_id,
+        space_id="",
+    )
+    transition_job(ingest_job, IngestStage.PARSING, clear_error=True)
     store.save_job(ingest_job)
 
     try:
@@ -68,7 +73,7 @@ def ingest_pdf_file(
         store.save_job(ingest_job)
         raise
 
-    transition_job(ingest_job, IngestStage.PARSED, clear_error=True)
+    transition_job(ingest_job, IngestStage.CHUNKING, clear_error=True)
     store.save_job(ingest_job)
 
     title = str(parsed.get("title") or Path(path).stem).strip() or Path(path).stem
@@ -83,11 +88,12 @@ def ingest_pdf_file(
         parsed_metadata.pop("parser_id", None)
     source = Source(
         source_id=source_id,
-        topic_id=topic_id,
+        kb_id=topic_id,
+        space_id=job.space_id if job is not None else "",
         source_type=SourceType.PDF,
         title=title,
         uri=Path(path).resolve().as_uri(),
-        status=SourceStatus.CHUNKED,
+        status=SourceStatus.PROCESSING,
         tags=tags or [],
         metadata={**(metadata or {}), **parsed_metadata},
     )
@@ -96,7 +102,6 @@ def ingest_pdf_file(
         markdown_body=str(parsed["markdown_body"]),
         blocks=parsed.get("blocks", []),
     )
-    transition_job(ingest_job, IngestStage.NORMALIZED, clear_error=True)
     store.save_source(source)
     store.write_document_artifacts(source_id=source_id, document=document)
     store.save_job(ingest_job)
@@ -107,7 +112,7 @@ def ingest_pdf_file(
         parser_config=_resolve_pdf_parser_config(parsed=parsed, source_metadata=metadata),
     )
     store.save_chunks(source_id, materialize_parent_child_chunks(chunks))
-    transition_job(ingest_job, IngestStage.CHUNKED, clear_error=True)
+    source.status = SourceStatus.PROCESSING
     store.save_job(ingest_job)
     return source, document, ingest_job
 

@@ -872,7 +872,8 @@ def _blocks_from_local_service_content_list(
 def _blocks_from_markdown(*, markdown_body: str, source_name: str) -> list[dict[str, Any]]:
     source = Source(
         source_id="source_tmp",
-        topic_id="topic_tmp",
+        kb_id="kb_tmp",
+        space_id="space_tmp",
         source_type=SourceType.MARKDOWN,
         title=source_name,
         uri="memory://mineru.md",

@@ -98,6 +98,105 @@ def preview_topic_retrieval(
     )
 
 
+def preview_space_retrieval(
+    *,
+    store: FileStore,
+    space_id: str,
+    kb_ids: list[str] | None,
+    query: str,
+    top_k: int = 5,
+    tags: list[str] | None = None,
+    source_ids: list[str] | None = None,
+    retrieval_mode: RetrievalMode = "lexical",
+    embedding_provider: EmbeddingProvider | None = None,
+    vector_store: RetrievalVectorStore | None = None,
+    fallback_reason: str | None = None,
+) -> dict[str, Any]:
+    normalized_kb_ids = _resolve_space_kb_ids(store=store, space_id=space_id, kb_ids=kb_ids)
+    if not normalized_kb_ids:
+        return {
+            "query": query,
+            "rewritten_query": query,
+            "query_analysis": analyze_query(query),
+            "filters": {
+                "space_id": space_id,
+                "kb_ids": [],
+                "tags": _normalize_list(tags),
+                "source_ids": _normalize_list(source_ids),
+            },
+            "dense_hits": [],
+            "sparse_hits": [],
+            "hybrid_hits": [],
+            "reranked_hits": [],
+            "index": {
+                "mode": "empty_space_preview",
+                "requested_mode": retrieval_mode,
+                "indexed_source_count": 0,
+                "indexed_chunk_count": 0,
+            },
+        }
+
+    per_kb_payloads = [
+        preview_topic_retrieval(
+            store=store,
+            topic_id=kb_id,
+            query=query,
+            top_k=top_k,
+            tags=tags,
+            source_ids=source_ids,
+            retrieval_mode=retrieval_mode,
+            embedding_provider=embedding_provider,
+            vector_store=vector_store,
+            fallback_reason=fallback_reason,
+        )
+        for kb_id in normalized_kb_ids
+    ]
+    query_analysis = per_kb_payloads[0]["query_analysis"]
+    dense_hits = _merge_ranked_hits(per_kb_payloads, "dense_hits", top_k=top_k)
+    sparse_hits = _merge_ranked_hits(per_kb_payloads, "sparse_hits", top_k=top_k)
+    reranked_hits = _merge_ranked_hits(per_kb_payloads, "reranked_hits", top_k=top_k)
+    hybrid_hits = _merge_ranked_hits(per_kb_payloads, "hybrid_hits", top_k=top_k)
+    index_modes = [str(payload.get("index", {}).get("mode", "")) for payload in per_kb_payloads]
+
+    return {
+        "query": query,
+        "rewritten_query": str(query_analysis.get("rewritten_query", query) or query),
+        "query_analysis": query_analysis,
+        "filters": {
+            "space_id": space_id,
+            "kb_ids": normalized_kb_ids,
+            "tags": _normalize_list(tags),
+            "source_ids": _normalize_list(source_ids),
+        },
+        "dense_hits": dense_hits,
+        "sparse_hits": sparse_hits,
+        "hybrid_hits": hybrid_hits,
+        "reranked_hits": reranked_hits,
+        "index": {
+            "mode": index_modes[0] if len(set(index_modes)) == 1 else "mixed_space_preview",
+            "requested_mode": retrieval_mode,
+            "indexed_source_count": sum(
+                int(payload.get("index", {}).get("indexed_source_count", 0) or 0)
+                for payload in per_kb_payloads
+            ),
+            "indexed_chunk_count": sum(
+                int(payload.get("index", {}).get("indexed_chunk_count", 0) or 0)
+                for payload in per_kb_payloads
+            ),
+            "kb_ids": normalized_kb_ids,
+            "kb_debug": [
+                {
+                    "kb_id": kb_id,
+                    "mode": payload.get("index", {}).get("mode"),
+                    "indexed_source_count": payload.get("index", {}).get("indexed_source_count"),
+                    "indexed_chunk_count": payload.get("index", {}).get("indexed_chunk_count"),
+                }
+                for kb_id, payload in zip(normalized_kb_ids, per_kb_payloads, strict=True)
+            ],
+        },
+    }
+
+
 def _preview_lexical_retrieval(
     *,
     store: FileStore,
@@ -111,7 +210,7 @@ def _preview_lexical_retrieval(
     fallback_reason: str | None,
 ) -> dict[str, Any]:
     candidate_sources = []
-    for source in store.list_sources(topic_id=topic_id):
+    for source in store.list_sources(kb_id=topic_id):
         if source_ids and source.source_id not in source_ids:
             continue
         if tags and not set(source.tags).intersection(tags):
@@ -352,6 +451,42 @@ def _normalize_list(values: list[str] | None) -> list[str]:
     return [value.strip() for value in values or [] if value.strip()]
 
 
+def _resolve_space_kb_ids(
+    *,
+    store: FileStore,
+    space_id: str,
+    kb_ids: list[str] | None,
+) -> list[str]:
+    requested_ids = _normalize_list(kb_ids)
+    space_kb_ids = {kb.kb_id for kb in store.list_kbs(space_id=space_id)}
+    if requested_ids:
+        return [kb_id for kb_id in requested_ids if kb_id in space_kb_ids]
+    return sorted(space_kb_ids)
+
+
+def _merge_ranked_hits(
+    payloads: list[dict[str, Any]],
+    field: str,
+    *,
+    top_k: int,
+) -> list[dict[str, Any]]:
+    merged: list[dict[str, Any]] = []
+    for payload in payloads:
+        hits = payload.get(field)
+        if isinstance(hits, list):
+            merged.extend(hits)
+    merged.sort(key=_hit_sort_key, reverse=True)
+    return merged[:top_k]
+
+
+def _hit_sort_key(hit: dict[str, Any]) -> tuple[float, float, float]:
+    return (
+        float(hit.get("score", 0.0) or 0.0),
+        float(hit.get("vector_similarity", 0.0) or 0.0),
+        float(hit.get("term_similarity", 0.0) or 0.0),
+    )
+
+
 def _filtered_chunks(
     *,
     store: FileStore,
@@ -360,7 +495,7 @@ def _filtered_chunks(
     source_ids: list[str],
 ) -> list[Chunk]:
     chunks: list[Chunk] = []
-    for source in store.list_sources(topic_id=topic_id):
+    for source in store.list_sources(kb_id=topic_id):
         if source_ids and source.source_id not in source_ids:
             continue
         if tags and not set(source.tags).intersection(tags):
@@ -381,7 +516,7 @@ def _parent_chunks_by_id(
     source_ids: list[str],
 ) -> dict[str, Chunk]:
     parents: dict[str, Chunk] = {}
-    for source in store.list_sources(topic_id=topic_id):
+    for source in store.list_sources(kb_id=topic_id):
         if source_ids and source.source_id not in source_ids:
             continue
         if tags and not set(source.tags).intersection(tags):
@@ -417,7 +552,7 @@ def _filtered_sources(
     source_ids: list[str],
 ):
     sources = []
-    for source in store.list_sources(topic_id=topic_id):
+    for source in store.list_sources(kb_id=topic_id):
         if source_ids and source.source_id not in source_ids:
             continue
         if tags and not set(source.tags).intersection(tags):

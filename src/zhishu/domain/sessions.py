@@ -15,9 +15,14 @@ class ChatMessage:
 @dataclass(slots=True)
 class ChatSession:
     session_id: str
-    topic_id: str
+    space_id: str
     title: str = ""
     messages: list[ChatMessage] = field(default_factory=list)
     summary: str = ""
     created_at: datetime = field(default_factory=utc_now)
     updated_at: datetime = field(default_factory=utc_now)
+
+    @property
+    def topic_id(self) -> str:
+        # Transitional alias for chat code that is still being moved to `space_id`.
+        return self.space_id

@@ -9,9 +9,6 @@ class AgentToolRegistry:
         "preview_retrieval",
         "inspect_source",
         "list_sources",
-        "get_topic_memory",
-        "update_topic_memory",
-        "create_stage_report",
     )
 
     def list_tools(self) -> list[str]:

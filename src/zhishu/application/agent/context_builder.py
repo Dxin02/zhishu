@@ -1,11 +1,10 @@
 from __future__ import annotations
 
-from dataclasses import asdict, is_dataclass
 from typing import Any
 
 
 class ContextBuilder:
-    """Builds model context from persona, user profile, topic memory, and evidence."""
+    """Builds bounded model context from the current turn, evidence, and allowed tools."""
 
     def build_direct_messages(
         self,
@@ -29,16 +28,15 @@ class ContextBuilder:
             {"role": "user", "content": content},
         ]
 
-    def build_topic_chat_messages(
+    def build_space_chat_messages(
         self,
         *,
-        topic_id: str,
+        space_id: str,
         session_id: str,
         query: str,
         rewritten_query: str,
         intent: str,
         tools: list[str],
-        memory: Any,
         evidence: list[dict[str, Any]],
     ) -> list[dict[str, str]]:
         return [
@@ -58,35 +56,16 @@ class ContextBuilder:
                 "role": "user",
                 "content": "\n\n".join(
                     [
-                        f"topic_id: {topic_id}",
+                        f"space_id: {space_id}",
                         f"session_id: {session_id}",
                         f"原始问题: {query}",
                         f"检索改写: {rewritten_query}",
-                        "topic memory:",
-                        self._render_memory(memory),
                         "可用证据:",
                         self._render_evidence(evidence),
                     ]
                 ),
             },
         ]
-
-    def _render_memory(self, memory: Any) -> str:
-        payload = asdict(memory) if is_dataclass(memory) else dict(memory or {})
-        rows = []
-        for key in (
-            "core_concepts",
-            "reading_progress",
-            "open_questions",
-            "stage_summaries",
-            "misconceptions",
-            "user_preferences",
-        ):
-            value = payload.get(key) or []
-            if isinstance(value, list) and value:
-                # 中文注释：topic memory 是压缩后的学习状态，不把知识库原文复制进长期记忆。
-                rows.append(f"{key}: {', '.join(str(item) for item in value[:8])}")
-        return "\n".join(rows) if rows else "(empty)"
 
     def _render_evidence(self, evidence: list[dict[str, Any]]) -> str:
         rows = []

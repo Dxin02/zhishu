@@ -11,26 +11,17 @@ class IngestStateError(RuntimeError):
 
 class IngestResumeAction(StrEnum):
     RERUN_FROM_SOURCE = "rerun_from_source"
-    CONFIRM_FALLBACK = "confirm_fallback"
     NOOP = "noop"
 
 
 _ALLOWED_STAGE_TRANSITIONS: dict[IngestStage, set[IngestStage]] = {
-    IngestStage.CREATED: {IngestStage.FETCHED, IngestStage.FAILED},
-    IngestStage.FETCHED: {
-        IngestStage.PARSED,
-        IngestStage.WAITING_FALLBACK_CONFIRMATION,
-        IngestStage.FAILED,
-    },
-    IngestStage.PARSED: {IngestStage.NORMALIZED, IngestStage.FAILED},
-    IngestStage.WAITING_FALLBACK_CONFIRMATION: {IngestStage.FETCHED, IngestStage.FAILED},
-    IngestStage.NORMALIZED: {IngestStage.CHUNKED, IngestStage.FAILED},
-    IngestStage.CHUNKED: {IngestStage.EMBEDDED, IngestStage.INDEXED, IngestStage.FAILED},
-    IngestStage.EMBEDDED: {IngestStage.INDEXED, IngestStage.FAILED},
-    IngestStage.INDEXED: {IngestStage.SUMMARIZED, IngestStage.CHUNKED, IngestStage.FAILED},
-    IngestStage.SUMMARIZED: {IngestStage.COMPLETED, IngestStage.FAILED},
+    IngestStage.CREATED: {IngestStage.PARSING, IngestStage.FAILED},
+    IngestStage.PARSING: {IngestStage.CHUNKING, IngestStage.FAILED},
+    IngestStage.CHUNKING: {IngestStage.EMBEDDING, IngestStage.FAILED},
+    IngestStage.EMBEDDING: {IngestStage.INDEXING, IngestStage.FAILED},
+    IngestStage.INDEXING: {IngestStage.COMPLETED, IngestStage.FAILED},
     IngestStage.COMPLETED: set(),
-    IngestStage.FAILED: {IngestStage.FETCHED},
+    IngestStage.FAILED: {IngestStage.PARSING},
 }
 
 _UNSET = object()
@@ -44,7 +35,7 @@ def transition_job(
     last_error: str | None | object = _UNSET,
 ) -> IngestJob:
     """推进 ingest job 的阶段。
-
+                                         
     这里把合法跳转表写死，是为了避免后续 API/解析器/重试逻辑各自偷偷改状态。
     一旦状态流转有问题，优先在这里收敛，而不是在每个调用方散着修。
     """
@@ -66,13 +57,6 @@ def transition_job(
 
 
 def resume_action_for_stage(stage: IngestStage) -> IngestResumeAction:
-    if stage == IngestStage.WAITING_FALLBACK_CONFIRMATION:
-        return IngestResumeAction.CONFIRM_FALLBACK
-    if stage in {
-        IngestStage.CREATED,
-        IngestStage.FETCHED,
-        IngestStage.PARSED,
-        IngestStage.FAILED,
-    }:
+    if stage in {IngestStage.CREATED, IngestStage.PARSING, IngestStage.FAILED}:
         return IngestResumeAction.RERUN_FROM_SOURCE
     return IngestResumeAction.NOOP
