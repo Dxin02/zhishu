@@ -283,6 +283,24 @@ class FileStore:
             for path in sorted(messages_dir.glob("*.json"))
         ]
 
+    def save_space_chat_tool_trace(
+        self,
+        *,
+        space_id: str,
+        session_id: str,
+        trace: dict[str, Any],
+    ) -> None:
+        traces_dir = self._space_chat_session_dir(space_id, session_id) / "tool_traces"
+        traces_dir.mkdir(parents=True, exist_ok=True)
+        trace_id = str(trace["trace_id"])
+        _write_json(traces_dir / f"{trace_id}.json", trace)
+
+    def list_space_chat_tool_traces(self, space_id: str, session_id: str) -> list[dict[str, Any]]:
+        traces_dir = self._space_chat_session_dir(space_id, session_id) / "tool_traces"
+        if not traces_dir.exists():
+            return []
+        return [_read_json(path) for path in sorted(traces_dir.glob("*.json"))]
+
     def _space_chat_session_dir(self, space_id: str, session_id: str) -> Path:
         return self.spaces_dir / space_id / "chat" / session_id
 

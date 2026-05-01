@@ -19,6 +19,9 @@ class ChatSession:
     title: str = ""
     messages: list[ChatMessage] = field(default_factory=list)
     summary: str = ""
+    summary_updated_at: datetime | None = None
+    last_user_message_at: datetime | None = None
+    last_assistant_message_at: datetime | None = None
     created_at: datetime = field(default_factory=utc_now)
     updated_at: datetime = field(default_factory=utc_now)
 

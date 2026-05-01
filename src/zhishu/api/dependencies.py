@@ -1,11 +1,22 @@
 from functools import lru_cache
 
 from zhishu.application.agent.orchestrator import ControlledAgentLoop
+from zhishu.application.agent.tool_registry import AgentToolRegistry
+from zhishu.application.agent.tools import (
+    RetrieveKnowledgeTool,
+    build_retrieve_knowledge_executor,
+)
 from zhishu.core.config import get_settings
-from zhishu.infrastructure.embeddings.openai_provider import build_embedding_provider_from_env
+from zhishu.infrastructure.embeddings.openai_provider import (
+    EmbeddingConfigurationError,
+    build_embedding_provider_from_env,
+)
 from zhishu.infrastructure.llm.openai_provider import build_chat_llm_from_env
 from zhishu.infrastructure.storage.file_store import FileStore
-from zhishu.infrastructure.vectorstore.milvus import build_milvus_adapter_from_env
+from zhishu.infrastructure.vectorstore.milvus import (
+    MilvusConfigurationError,
+    build_milvus_adapter_from_env,
+)
 
 
 @lru_cache
@@ -23,7 +34,28 @@ def get_file_store() -> FileStore:
 def get_agent_loop() -> ControlledAgentLoop:
     # 这里不缓存 LLM provider，避免本地开发调整 OPENAI_API_KEY / BASE_URL 后必须重启。
     # 未配置 key 时 provider 会抛出清晰错误；测试通过 dependency_overrides 注入 fake LLM。
-    return ControlledAgentLoop(llm=build_chat_llm_from_env())
+    store = get_file_store()
+    try:
+        embedding_provider = get_embedding_provider()
+        vector_store = get_vector_store()
+    except (EmbeddingConfigurationError, MilvusConfigurationError):
+        embedding_provider = None
+        vector_store = None
+    tool_registry = AgentToolRegistry(
+        tools={
+            "retrieve_knowledge": RetrieveKnowledgeTool(
+                executor=build_retrieve_knowledge_executor(
+                    store=store,
+                    embedding_provider=embedding_provider,
+                    vector_store=vector_store,
+                )
+            )
+        }
+    )
+    return ControlledAgentLoop(
+        llm=build_chat_llm_from_env(),
+        tool_registry=tool_registry,
+    )
 
 
 def get_embedding_provider():

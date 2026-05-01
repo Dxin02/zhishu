@@ -1,0 +1,182 @@
+import pytest
+
+from zhishu.application.agent.context_builder import ContextBuilder
+from zhishu.application.agent.intent_router import IntentRouter
+from zhishu.application.agent.orchestrator import ControlledAgentLoop
+from zhishu.application.agent.tools import RetrieveKnowledgeTool
+from zhishu.application.agent.tool_registry import AgentToolRegistry
+
+
+class FakeLLM:
+    def __init__(self, responses=None) -> None:
+        self.messages = []
+        self.calls = []
+        self.responses = list(responses or ["grounded answer"])
+
+    async def complete(self, messages):
+        self.messages = messages
+        self.calls.append(messages)
+        return self.responses.pop(0)
+
+
+@pytest.mark.asyncio
+async def test_controlled_agent_loop_builds_bounded_space_context() -> None:
+    llm = FakeLLM()
+    loop = ControlledAgentLoop(
+        llm=llm,
+        intent_router=IntentRouter(),
+        context_builder=ContextBuilder(),
+        tool_registry=AgentToolRegistry(),
+    )
+
+    result = await loop.answer_space_chat(
+        space_id="space_ai",
+        session_id="session_001",
+        query="帮我总结 attention",
+        rewritten_query="attention",
+        evidence=[
+            {
+                "source_id": "src_001",
+                "chunk_id": "chunk_001",
+                "title": "Transformer",
+                "section_path": ["NLP"],
+                "citation_anchor": "b1",
+                "snippet": "Attention improves long-context modeling.",
+            }
+        ],
+    )
+
+    assert result == "grounded answer"
+    rendered = "\n".join(message["content"] for message in llm.messages)
+    assert "intent: knowledge_qa" in rendered
+    assert "retrieve_knowledge" in rendered
+    assert "space_id: space_ai" in rendered
+    assert "topic memory" not in rendered
+    assert "Attention improves long-context modeling." in rendered
+
+
+@pytest.mark.asyncio
+async def test_process_direct_uses_llm_provider_boundary() -> None:
+    llm = FakeLLM()
+    loop = ControlledAgentLoop(llm=llm)
+
+    result = await loop.process_direct(content="hello", session_key="s", channel="api", chat_id="c")
+
+    assert result == "grounded answer"
+    assert llm.messages[-1] == {"role": "user", "content": "hello"}
+
+
+def test_tool_registry_exposes_retrieve_knowledge_definition() -> None:
+    registry = AgentToolRegistry()
+
+    definitions = registry.list_tool_definitions()
+
+    assert definitions[0]["name"] == "retrieve_knowledge"
+    assert "query" in definitions[0]["parameters"]["properties"]
+
+
+@pytest.mark.asyncio
+async def test_tool_registry_executes_registered_tool() -> None:
+    class FakeTool:
+        name = "retrieve_knowledge"
+
+        @property
+        def definition(self):
+            return {
+                "name": self.name,
+                "parameters": {"type": "object", "properties": {"query": {"type": "string"}}},
+            }
+
+        async def execute(self, **kwargs):
+            return {"rewritten_query": kwargs["query"], "citations": []}
+
+    registry = AgentToolRegistry(tools={"retrieve_knowledge": FakeTool()})
+    result = await registry.execute("retrieve_knowledge", query="attention")
+
+    assert result["rewritten_query"] == "attention"
+
+
+@pytest.mark.asyncio
+async def test_controlled_agent_loop_uses_history_summary_and_tool_results() -> None:
+    llm = FakeLLM(responses=["grounded answer"])
+
+    async def execute_retrieval(**kwargs):
+        assert kwargs["query"] == "主观能动性和客观规律性的关系"
+        return {
+            "rewritten_query": "主观能动性 客观规律性 关系",
+            "citations": [
+                {
+                    "source_id": "src_001",
+                    "chunk_id": "chunk_001",
+                    "title": "马原",
+                    "section_path": ["唯物论"],
+                    "citation_anchor": "b1",
+                    "snippet": "主观能动性必须以尊重客观规律为前提。",
+                    "score": 0.9,
+                }
+            ],
+            "retrieval": {
+                "mode": "lexical",
+                "indexed_source_count": 1,
+                "indexed_chunk_count": 10,
+                "dense_hit_count": 0,
+                "sparse_hit_count": 1,
+                "reranked_hit_count": 1,
+                "used_hit_count": 1,
+            },
+        }
+
+    registry = AgentToolRegistry(
+        tools={"retrieve_knowledge": RetrieveKnowledgeTool(executor=execute_retrieval)}
+    )
+    loop = ControlledAgentLoop(
+        llm=llm,
+        intent_router=IntentRouter(),
+        context_builder=ContextBuilder(),
+        tool_registry=registry,
+    )
+
+    result = await loop.run_space_turn(
+        space_id="space_ai",
+        session_id="session_001",
+        query="主观能动性和客观规律性的关系",
+        history=[
+            {"role": "user", "content": "我们继续马原"},
+            {"role": "assistant", "content": "上次看到唯物论"},
+        ],
+        session_summary="We are studying Marxism notes.",
+        kb_ids=["kb_default"],
+        source_ids=[],
+    )
+
+    assert result.answer == "grounded answer"
+    assert result.grounded is True
+    assert result.tool_traces[0]["tool_name"] == "retrieve_knowledge"
+    rendered = "\n".join(
+        message["content"]
+        for message in llm.calls[-1]
+        if isinstance(message.get("content"), str)
+    )
+    assert "We are studying Marxism notes." in rendered
+    assert "上次看到唯物论" in rendered
+    assert "主观能动性必须以尊重客观规律为前提。" in rendered
+
+
+@pytest.mark.asyncio
+async def test_controlled_agent_loop_can_answer_without_tool_for_ack_turn() -> None:
+    llm = FakeLLM(responses=["好的，我们继续。"])
+    loop = ControlledAgentLoop(llm=llm)
+
+    result = await loop.run_space_turn(
+        space_id="space_ai",
+        session_id="session_001",
+        query="好的继续",
+        history=[],
+        session_summary="",
+        kb_ids=[],
+        source_ids=[],
+    )
+
+    assert result.answer == "好的，我们继续。"
+    assert result.tool_traces == []
+    assert result.grounded is False

@@ -42,6 +42,9 @@ PYTHONPATH=src:. pytest tests/test_space_kb_domain.py tests/test_file_store_spac
   - session 持久化
   - retrieval evidence 注入
   - agent context/tool seam
+  - session summary 持久化
+  - retrieval tool trace 落盘
+  - session-first controlled agent turn
 - `topic chat`、`memory`、`report` 相关旧文档与旧路由已从主链清理
 
 ## 当前基线

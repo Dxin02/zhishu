@@ -13,10 +13,22 @@ from typing import Any
 
 from evaluation.common import append_log, bootstrap_env, load_manifest, prepare_run_dir, write_json
 from zhishu.application.agent.orchestrator import ControlledAgentLoop
+from zhishu.application.agent.tool_registry import AgentToolRegistry
+from zhishu.application.agent.tools import (
+    RetrieveKnowledgeTool,
+    build_retrieve_knowledge_executor,
+)
 from zhishu.application.chat.space_chat import chat_in_space
-from zhishu.application.retrieval.preview import preview_space_retrieval
+from zhishu.infrastructure.embeddings.openai_provider import (
+    EmbeddingConfigurationError,
+    build_embedding_provider_from_env,
+)
 from zhishu.infrastructure.llm.openai_provider import build_chat_llm_from_env
 from zhishu.infrastructure.storage.file_store import FileStore
+from zhishu.infrastructure.vectorstore.milvus import (
+    MilvusConfigurationError,
+    build_milvus_adapter_from_env,
+)
 
 
 class FakeAgentLoop:
@@ -56,7 +68,7 @@ async def async_main(args: argparse.Namespace) -> None:
     store = FileStore(workspace_dir)
     run_dir = prepare_run_dir(name=args.name or "chat")
     log_path = run_dir / "inspect.log"
-    agent_loop = build_agent_loop(args.llm)
+    agent_loop = build_agent_loop(args.llm, store=store)
 
     queries = args.query or []
     if not queries:
@@ -76,7 +88,6 @@ async def async_main(args: argparse.Namespace) -> None:
             top_k=args.top_k,
             session_id=session_id,
             retrieval_mode=args.mode,
-            preview_fn=preview_space_retrieval,
         )
         turn_path = run_dir / f"turn-{index:02d}.json"
         write_json(turn_path, payload)
@@ -158,12 +169,29 @@ def parse_args() -> argparse.Namespace:
     return parser.parse_args()
 
 
-def build_agent_loop(name: str) -> Any:
+def build_agent_loop(name: str, *, store: FileStore) -> Any:
     """按参数选择假 Agent 或真实 LLM Agent。"""
 
     if name == "fake":
         return FakeAgentLoop()
-    return ControlledAgentLoop(llm=build_chat_llm_from_env())
+    try:
+        embedding_provider = build_embedding_provider_from_env()
+        vector_store = build_milvus_adapter_from_env()
+    except (EmbeddingConfigurationError, MilvusConfigurationError):
+        embedding_provider = None
+        vector_store = None
+    tool_registry = AgentToolRegistry(
+        tools={
+            "retrieve_knowledge": RetrieveKnowledgeTool(
+                executor=build_retrieve_knowledge_executor(
+                    store=store,
+                    embedding_provider=embedding_provider,
+                    vector_store=vector_store,
+                )
+            )
+        }
+    )
+    return ControlledAgentLoop(llm=build_chat_llm_from_env(), tool_registry=tool_registry)
 
 
 def interactive_queries() -> list[str]:

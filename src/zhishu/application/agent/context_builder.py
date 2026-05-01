@@ -67,6 +67,86 @@ class ContextBuilder:
             },
         ]
 
+    def build_direct_space_messages(
+        self,
+        *,
+        space_id: str,
+        session_id: str,
+        query: str,
+        history: list[dict[str, Any]],
+        session_summary: str,
+        tools: list[dict[str, Any]],
+    ) -> list[dict[str, str]]:
+        return [
+            {
+                "role": "system",
+                "content": "\n".join(
+                    [
+                        "你是知枢的受控资料助手。",
+                        "当前轮次允许不调用工具直接回复，但只能用于承接上下文、确认或简短继续。",
+                        "如果问题需要资料事实支撑，你必须先检索。",
+                        f"allowed_tools: {', '.join(tool['name'] for tool in tools)}",
+                    ]
+                ),
+            },
+            {
+                "role": "user",
+                "content": "\n\n".join(
+                    [
+                        f"space_id: {space_id}",
+                        f"session_id: {session_id}",
+                        f"session_summary: {session_summary or '(none)'}",
+                        "recent_history:",
+                        self._render_history(history),
+                        f"当前问题: {query}",
+                    ]
+                ),
+            },
+        ]
+
+    def build_grounded_space_messages(
+        self,
+        *,
+        space_id: str,
+        session_id: str,
+        query: str,
+        history: list[dict[str, Any]],
+        session_summary: str,
+        tools: list[dict[str, Any]],
+        tool_result: dict[str, Any],
+    ) -> list[dict[str, str]]:
+        citations = tool_result.get("citations") or []
+        rewritten_query = str(tool_result.get("rewritten_query") or query)
+        return [
+            {
+                "role": "system",
+                "content": "\n".join(
+                    [
+                        "你是知枢的资料精读助手。你只能依据给定证据回答。",
+                        "证据不足时必须明确说明“当前资料不足以支持这个回答”。",
+                        "不要补充证据之外的外部知识。",
+                        f"allowed_tools: {', '.join(tool['name'] for tool in tools)}",
+                    ]
+                ),
+            },
+            {
+                "role": "user",
+                "content": "\n\n".join(
+                    [
+                        f"space_id: {space_id}",
+                        f"session_id: {session_id}",
+                        f"session_summary: {session_summary or '(none)'}",
+                        "recent_history:",
+                        self._render_history(history),
+                        f"原始问题: {query}",
+                        f"检索改写: {rewritten_query}",
+                        "可用证据:",
+                        self._render_evidence(citations),
+                    ]
+                ),
+            },
+        ]
+
     def _render_evidence(self, evidence: list[dict[str, Any]]) -> str:
         rows = []
         for index, item in enumerate(evidence[:8], start=1):
@@ -88,3 +168,13 @@ class ContextBuilder:
             )
         # 中文注释：上下文压缩边界在这里，首版只带前若干条 citation snippet，避免整库灌入模型。
         return "\n\n".join(rows) if rows else "(none)"
+
+    def _render_history(self, history: list[dict[str, Any]]) -> str:
+        rows = []
+        for item in history[-6:]:
+            role = str(item.get("role") or "unknown")
+            content = str(item.get("content") or "").strip()
+            if not content:
+                continue
+            rows.append(f"{role}: {content}")
+        return "\n".join(rows) if rows else "(none)"
