@@ -51,8 +51,11 @@ class OpenAIEmbeddingProvider:
 def build_embedding_provider_from_env(*, env: dict[str, str] | None = None) -> EmbeddingProvider:
     """从环境变量构建 embedding provider。
 
-    支持 `ZHISHU_` 前缀，避免与别的项目共享 `.env` 时产生歧义；同时兼容常见
-    `OPENAI_API_KEY / OPENAI_BASE_URL`，降低本地调试成本。
+    支持 embedding 专用配置，避免 chat LLM 与 embedding 共享同一个 OpenAI 兼容端点。
+    优先级为：
+    1. `ZHISHU_EMBEDDING_API_KEY / ZHISHU_EMBEDDING_BASE_URL`
+    2. `DASHSCOPE_API_KEY / DASHSCOPE_BASE_URL`
+    3. `ZHISHU_OPENAI_API_KEY / ZHISHU_OPENAI_BASE_URL / OPENAI_*`
     """
 
     # `env={}` 应表示“显式传入空环境”，不能因为空字典是假值就偷偷回退到进程环境。
@@ -67,28 +70,31 @@ def build_embedding_provider_from_env(*, env: dict[str, str] | None = None) -> E
     if OpenAI is None:
         raise EmbeddingConfigurationError("openai package is required for OpenAI embeddings")
 
+    embedding_api_key = (source.get("ZHISHU_EMBEDDING_API_KEY") or "").strip()
     dashscope_api_key = (source.get("DASHSCOPE_API_KEY") or "").strip()
     openai_api_key = (
         source.get("ZHISHU_OPENAI_API_KEY") or source.get("OPENAI_API_KEY") or ""
     ).strip()
-    raw_base_url = (
-        source.get("ZHISHU_OPENAI_BASE_URL")
-        or source.get("DASHSCOPE_BASE_URL")
-        or source.get("OPENAI_BASE_URL")
-        or ""
+    embedding_base_url = (source.get("ZHISHU_EMBEDDING_BASE_URL") or "").strip()
+    dashscope_base_url = (source.get("DASHSCOPE_BASE_URL") or "").strip()
+    openai_base_url = (
+        source.get("ZHISHU_OPENAI_BASE_URL") or source.get("OPENAI_BASE_URL") or ""
     ).strip()
-    is_dashscope = bool(dashscope_api_key) or "dashscope.aliyuncs.com" in raw_base_url
+    selected_api_key = embedding_api_key or dashscope_api_key or openai_api_key
+    is_dashscope = (
+        bool(embedding_base_url and "dashscope.aliyuncs.com" in embedding_base_url)
+        or bool(dashscope_base_url)
+        or (not embedding_api_key and bool(dashscope_api_key))
+        or "dashscope.aliyuncs.com" in openai_base_url
+    )
 
-    base_url = (
-        raw_base_url
-        or (
-            "https://dashscope.aliyuncs.com/compatible-mode/v1"
-            if is_dashscope
-            else ""
-        )
-    ).strip() or None
-    api_key = dashscope_api_key if dashscope_api_key else openai_api_key
-    if not api_key:
+    if embedding_base_url:
+        base_url = embedding_base_url
+    elif dashscope_api_key or dashscope_base_url:
+        base_url = dashscope_base_url or "https://dashscope.aliyuncs.com/compatible-mode/v1"
+    else:
+        base_url = openai_base_url or None
+    if not selected_api_key:
         raise EmbeddingConfigurationError("Missing OPENAI_API_KEY for OpenAI embeddings")
     model = (
         source.get("ZHISHU_EMBEDDING_MODEL")
@@ -109,7 +115,7 @@ def build_embedding_provider_from_env(*, env: dict[str, str] | None = None) -> E
         http_client_kwargs["proxy"] = http_proxy
 
     client = OpenAI(
-        api_key=api_key,
+        api_key=selected_api_key,
         base_url=base_url,
         http_client=httpx.Client(**http_client_kwargs),
     )
