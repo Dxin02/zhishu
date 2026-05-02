@@ -51,17 +51,17 @@ class MilvusAdapter:
             self._client = api.MilvusClient(**kwargs)
         return self._client
 
-    def collection_name(self, topic_id: str) -> str:
-        return collection_name_for_topic(topic_id, prefix=self.settings.collection_prefix)
+    def collection_name(self, kb_id: str) -> str:
+        return collection_name_for_kb(kb_id, prefix=self.settings.collection_prefix)
 
-    def ensure_collection(self, *, topic_id: str, dimension: int) -> dict[str, Any]:
-        """确保 topic 对应 collection 存在。
+    def ensure_collection(self, *, kb_id: str, dimension: int) -> dict[str, Any]:
+        """确保 kb 对应 collection 存在。
 
-        第一版按 topic 拆 collection，优点是隔离直观、删除/调试方便；后续数据量上来后，
-        可以平滑迁移到单 collection + topic_id filter。
+        当前按 kb 拆 collection，优点是隔离直观、删除/调试方便；后续数据量上来后，
+        可以平滑迁移到单 collection + kb_id filter。`topic_id` 字段仅作为历史兼容 alias。
         """
 
-        collection_name = self.collection_name(topic_id)
+        collection_name = self.collection_name(kb_id)
         if self.client.has_collection(collection_name=collection_name):
             return {"collection_name": collection_name, "created": False}
 
@@ -71,6 +71,8 @@ class MilvusAdapter:
         schema.add_field("chunk_id", api.DataType.VARCHAR, max_length=128)
         schema.add_field("source_id", api.DataType.VARCHAR, max_length=128)
         schema.add_field("topic_id", api.DataType.VARCHAR, max_length=128)
+        schema.add_field("kb_id", api.DataType.VARCHAR, max_length=128)
+        schema.add_field("space_id", api.DataType.VARCHAR, max_length=128)
         schema.add_field("title", api.DataType.VARCHAR, max_length=512)
         schema.add_field("text", api.DataType.VARCHAR, max_length=65535)
         schema.add_field(
@@ -132,15 +134,15 @@ class MilvusAdapter:
         )
         return {"collection_name": collection_name, "created": True}
 
-    def upsert_chunks(self, *, topic_id: str, entities: list[dict[str, Any]]) -> dict[str, Any]:
-        collection_name = self.collection_name(topic_id)
+    def upsert_chunks(self, *, kb_id: str, entities: list[dict[str, Any]]) -> dict[str, Any]:
+        collection_name = self.collection_name(kb_id)
         if entities:
-            self.ensure_collection(topic_id=topic_id, dimension=len(entities[0]["dense_vector"]))
+            self.ensure_collection(kb_id=kb_id, dimension=len(entities[0]["dense_vector"]))
             self.client.upsert(collection_name=collection_name, data=entities)
         return {"collection_name": collection_name, "entity_count": len(entities)}
 
-    def delete_source(self, *, topic_id: str, source_id: str) -> dict[str, Any]:
-        collection_name = self.collection_name(topic_id)
+    def delete_source(self, *, kb_id: str, source_id: str) -> dict[str, Any]:
+        collection_name = self.collection_name(kb_id)
         if not self.client.has_collection(collection_name=collection_name):
             return {"collection_name": collection_name, "deleted_count": 0}
         result = self.client.delete(
@@ -155,13 +157,13 @@ class MilvusAdapter:
     def search_dense(
         self,
         *,
-        topic_id: str,
+        kb_id: str,
         query_vector: list[float],
         filter_expr: str | None,
         top_k: int,
     ) -> list[dict[str, Any]]:
         rows = self.client.search(
-            collection_name=self.collection_name(topic_id),
+            collection_name=self.collection_name(kb_id),
             data=[query_vector],
             anns_field="dense_vector",
             filter=filter_expr or "",
@@ -174,13 +176,13 @@ class MilvusAdapter:
     def search_sparse(
         self,
         *,
-        topic_id: str,
+        kb_id: str,
         query_text: str,
         filter_expr: str | None,
         top_k: int,
     ) -> list[dict[str, Any]]:
         rows = self.client.search(
-            collection_name=self.collection_name(topic_id),
+            collection_name=self.collection_name(kb_id),
             data=[query_text],
             anns_field="sparse_vector",
             filter=filter_expr or "",
@@ -193,7 +195,7 @@ class MilvusAdapter:
     def hybrid_search(
         self,
         *,
-        topic_id: str,
+        kb_id: str,
         query_vector: list[float],
         query_text: str,
         filter_expr: str | None,
@@ -217,7 +219,7 @@ class MilvusAdapter:
             ),
         ]
         rows = self.client.hybrid_search(
-            collection_name=self.collection_name(topic_id),
+            collection_name=self.collection_name(kb_id),
             reqs=requests,
             ranker=api.RRFRanker(),
             limit=top_k,
@@ -246,9 +248,15 @@ def build_milvus_adapter_from_env(
     return MilvusAdapter(settings=settings, client=client)
 
 
+def collection_name_for_kb(kb_id: str, *, prefix: str = "zhishu") -> str:
+    normalized = re.sub(r"[^0-9A-Za-z]+", "_", kb_id).strip("_").lower()
+    return f"{prefix}_{normalized or 'kb'}"
+
+
 def collection_name_for_topic(topic_id: str, *, prefix: str = "zhishu") -> str:
-    normalized = re.sub(r"[^0-9A-Za-z]+", "_", topic_id).strip("_").lower()
-    return f"{prefix}_{normalized or 'topic'}"
+    """Deprecated compatibility alias for older tests and scripts."""
+
+    return collection_name_for_kb(topic_id, prefix=prefix)
 
 
 def chunk_to_milvus_entity(*, chunk: Chunk, dense_vector: list[float]) -> dict[str, Any]:
@@ -263,6 +271,8 @@ def chunk_to_milvus_entity(*, chunk: Chunk, dense_vector: list[float]) -> dict[s
         "chunk_id": chunk.chunk_id,
         "source_id": chunk.source_id,
         "topic_id": chunk.topic_id,
+        "kb_id": chunk.kb_id,
+        "space_id": chunk.space_id,
         "title": chunk.title,
         "text": chunk.text,
         "section_path": list(chunk.section_path),
@@ -281,9 +291,11 @@ def chunk_to_milvus_entity(*, chunk: Chunk, dense_vector: list[float]) -> dict[s
 
 def build_search_filter(
     *,
-    topic_id: str | None = None,
+    kb_id: str | None = None,
+    space_id: str | None = None,
     tags: list[str] | None = None,
     source_ids: list[str] | None = None,
+    include_topic_alias: bool = True,
 ) -> str | None:
     """构建 Milvus filter 表达式。
 
@@ -291,8 +303,13 @@ def build_search_filter(
     """
 
     clauses: list[str] = []
-    if topic_id and topic_id.strip():
-        clauses.append(f"topic_id == {json.dumps(topic_id.strip(), ensure_ascii=False)}")
+    if kb_id and kb_id.strip():
+        normalized_kb_id = kb_id.strip()
+        clauses.append(f"kb_id == {json.dumps(normalized_kb_id, ensure_ascii=False)}")
+        if include_topic_alias:
+            clauses.append(f"topic_id == {json.dumps(normalized_kb_id, ensure_ascii=False)}")
+    if space_id and space_id.strip():
+        clauses.append(f"space_id == {json.dumps(space_id.strip(), ensure_ascii=False)}")
 
     normalized_tags = [tag.strip() for tag in (tags or []) if isinstance(tag, str) and tag.strip()]
     if normalized_tags:
@@ -353,6 +370,8 @@ def _default_output_fields() -> list[str]:
         "chunk_id",
         "source_id",
         "topic_id",
+        "kb_id",
+        "space_id",
         "title",
         "text",
         "section_path",

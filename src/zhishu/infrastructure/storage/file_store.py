@@ -216,8 +216,9 @@ class FileStore:
         path = self._artifact_path(source_id, "chunks.jsonl")
         if path is None or not path.exists():
             return []
+        source = self.get_source(source_id)
         return [
-            _chunk_from_dict(json.loads(line))
+            _chunk_from_dict(json.loads(line), source=source)
             for line in path.read_text(encoding="utf-8").splitlines()
             if line.strip()
         ]
@@ -386,11 +387,15 @@ def _block_from_dict(data: dict[str, Any]) -> DocumentBlock:
     )
 
 
-def _chunk_from_dict(data: dict[str, Any]) -> Chunk:
+def _chunk_from_dict(data: dict[str, Any], *, source: Source | None = None) -> Chunk:
+    kb_id = str(data.get("kb_id") or data.get("topic_id") or (source.kb_id if source else ""))
+    space_id = str(data.get("space_id") or (source.space_id if source else ""))
     return Chunk(
         chunk_id=data["chunk_id"],
         source_id=data["source_id"],
-        topic_id=data["topic_id"],
+        kb_id=kb_id,
+        space_id=space_id,
+        topic_id=str(data.get("topic_id") or kb_id),
         text=data["text"],
         title=data["title"],
         section_path=list(data.get("section_path", [])),

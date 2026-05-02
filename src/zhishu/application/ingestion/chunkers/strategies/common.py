@@ -237,7 +237,8 @@ def materialize_chunk_family(
             Chunk(
                 chunk_id="",
                 source_id=source.source_id,
-                topic_id=source.topic_id,
+                kb_id=source.kb_id,
+                space_id=source.space_id,
                 text=child_text,
                 title=source.title,
                 section_path=list(section_path),

@@ -203,4 +203,6 @@ def _block_response(block: DocumentBlock) -> DocumentBlockResponse:
 
 
 def _chunk_response(chunk: Chunk) -> ChunkResponse:
-    return ChunkResponse(**asdict(chunk))
+    payload = asdict(chunk)
+    payload.pop("topic_id", None)
+    return ChunkResponse(**payload)

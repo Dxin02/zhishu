@@ -35,7 +35,8 @@ def build_structured_text_chunks(
             Chunk(
                 chunk_id=f"chunk_{source.source_id}_{len(chunks) + 1:03d}",
                 source_id=source.source_id,
-                topic_id=source.topic_id,
+                kb_id=source.kb_id,
+                space_id=source.space_id,
                 block_ids=[block.block_id for block in current_blocks],
                 text=text,
                 title=source.title,

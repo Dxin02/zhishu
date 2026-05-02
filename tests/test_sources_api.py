@@ -14,8 +14,8 @@ class _FakeEmbeddingProvider:
 
 
 class _FakeVectorStore:
-    def upsert_chunks(self, *, topic_id: str, entities: list[dict]) -> dict:
-        return {"collection_name": f"zhishu_{topic_id}", "entity_count": len(entities)}
+    def upsert_chunks(self, *, kb_id: str, entities: list[dict]) -> dict:
+        return {"collection_name": f"zhishu_{kb_id}", "entity_count": len(entities)}
 
 
 def test_import_markdown_under_kb_returns_space_and_kb_ids(tmp_path) -> None:

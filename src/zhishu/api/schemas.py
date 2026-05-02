@@ -68,7 +68,8 @@ class DocumentBlockResponse(BaseModel):
 class ChunkResponse(BaseModel):
     chunk_id: str
     source_id: str
-    topic_id: str
+    kb_id: str
+    space_id: str
     text: str
     title: str
     section_path: list[str]

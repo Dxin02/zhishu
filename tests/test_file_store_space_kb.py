@@ -1,8 +1,10 @@
 from pathlib import Path
 
 from zhishu.core.time import utc_now
+from zhishu.domain.chunks import Chunk
 from zhishu.domain.kbs import KB
 from zhishu.domain.sessions import ChatMessage, ChatSession
+from zhishu.domain.sources import Source, SourceType
 from zhishu.domain.spaces import Space
 from zhishu.infrastructure.storage.file_store import FileStore
 
@@ -99,3 +101,70 @@ def test_space_chat_message_metadata_round_trip(tmp_path: Path) -> None:
 
     assert messages[0].metadata["grounded"] == "true"
     assert messages[0].metadata["tool_trace_ids"] == "trace_0001,trace_0002"
+
+
+def test_chunk_round_trip_persists_kb_and_space_ids(tmp_path: Path) -> None:
+    store = FileStore(tmp_path)
+    source = Source(
+        source_id="src_001",
+        kb_id="kb_ai",
+        space_id="space_lab",
+        source_type=SourceType.MARKDOWN,
+        title="Hybrid RAG",
+        uri="memory://hybrid-rag.md",
+    )
+    store.save_source(source)
+    store.save_chunks(
+        source.source_id,
+        [
+            Chunk(
+                chunk_id="chunk_001",
+                source_id="src_001",
+                kb_id="kb_ai",
+                space_id="space_lab",
+                text="稠密向量负责语义召回。",
+                title="Hybrid RAG",
+                metadata={"source_type": "markdown"},
+            )
+        ],
+    )
+
+    chunks = store.get_chunks(source.source_id)
+
+    assert len(chunks) == 1
+    assert chunks[0].kb_id == "kb_ai"
+    assert chunks[0].space_id == "space_lab"
+    assert chunks[0].topic_id == "kb_ai"
+
+
+def test_chunk_compat_reads_legacy_topic_only_payload(tmp_path: Path) -> None:
+    store = FileStore(tmp_path)
+    source_dir = store.source_dir(space_id="space_lab", kb_id="kb_ai", source_id="src_legacy")
+    source_dir.mkdir(parents=True, exist_ok=True)
+    (source_dir / "source.json").write_text(
+        """{
+  "source_id": "src_legacy",
+  "kb_id": "kb_ai",
+  "space_id": "space_lab",
+  "source_type": "markdown",
+  "title": "Legacy",
+  "uri": "memory://legacy.md",
+  "status": "created",
+  "tags": [],
+  "metadata": {},
+  "created_at": "2026-05-03T00:00:00+00:00",
+  "updated_at": "2026-05-03T00:00:00+00:00"
+}""",
+        encoding="utf-8",
+    )
+    (source_dir / "chunks.jsonl").write_text(
+        '{"chunk_id":"chunk_legacy","source_id":"src_legacy","topic_id":"kb_ai","text":"legacy text","title":"Legacy"}\n',
+        encoding="utf-8",
+    )
+
+    chunks = store.get_chunks("src_legacy")
+
+    assert len(chunks) == 1
+    assert chunks[0].kb_id == "kb_ai"
+    assert chunks[0].space_id == "space_lab"
+    assert chunks[0].topic_id == "kb_ai"

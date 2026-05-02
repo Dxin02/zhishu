@@ -40,7 +40,8 @@ def materialize_parent_child_chunks(chunks: list[Chunk]) -> list[Chunk]:
                     Chunk(
                         chunk_id=mom_id,
                         source_id=child.source_id,
-                        topic_id=child.topic_id,
+                        kb_id=child.kb_id,
+                        space_id=child.space_id,
                         text=parent_text,
                         title=child.title,
                         section_path=list(child.section_path),

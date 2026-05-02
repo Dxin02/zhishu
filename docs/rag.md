@@ -23,12 +23,6 @@
 - 默认 PDF 解析路径是本地 `MinerU`
 - 默认聊天检索路径是 `Milvus`
 
-当前不作为主线继续推进的内容：
-
-- `memory` 不是这一阶段的核心目标
-- `topic/report/summary/theme discussion` 不是当前优先方向
-- 不再保留任何围绕 `RAGFlow` 对齐的产品叙事
-
 
 ## 当前架构概览
 
@@ -44,7 +38,6 @@
 6. 自动写入 `Milvus`
 7. 资料进入可检索状态
 
-用户主流程中不再保留手动索引步骤。
 
 ### Chunking
 

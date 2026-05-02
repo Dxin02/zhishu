@@ -22,7 +22,7 @@ from zhishu.infrastructure.vectorstore.milvus import chunk_to_milvus_entity
 class VectorStore(Protocol):
     """索引用例依赖的最小向量库能力。"""
 
-    def upsert_chunks(self, *, topic_id: str, entities: list[dict]) -> dict:
+    def upsert_chunks(self, *, kb_id: str, entities: list[dict]) -> dict:
         """写入或覆盖当前 source 的 chunk entities。"""
 
 
@@ -64,7 +64,7 @@ def index_source_chunks(
         chunk_to_milvus_entity(chunk=chunk, dense_vector=vector)
         for chunk, vector in zip(searchable_chunks, vectors, strict=True)
     ]
-    result = vector_store.upsert_chunks(topic_id=source.kb_id, entities=entities)
+    result = vector_store.upsert_chunks(kb_id=source.kb_id, entities=entities)
 
     source.status = SourceStatus.READY
     source.updated_at = utc_now()

@@ -34,7 +34,8 @@ export type Source = {
 export type Chunk = {
   chunk_id: string;
   source_id: string;
-  topic_id: string;
+  kb_id: string;
+  space_id: string;
   text: string;
   title: string;
   section_path: string[];
@@ -48,7 +49,8 @@ export type Chunk = {
 export type RetrieveHit = {
   chunk_id?: string;
   source_id?: string;
-  topic_id?: string;
+  kb_id?: string;
+  space_id?: string;
   title?: string;
   text?: string;
   snippet?: string;

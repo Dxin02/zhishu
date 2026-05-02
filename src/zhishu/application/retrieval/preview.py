@@ -22,7 +22,7 @@ class RetrievalVectorStore(Protocol):
     def search_dense(
         self,
         *,
-        topic_id: str,
+        kb_id: str,
         query_vector: list[float],
         filter_expr: str | None,
         top_k: int,
@@ -32,7 +32,7 @@ class RetrievalVectorStore(Protocol):
     def search_sparse(
         self,
         *,
-        topic_id: str,
+        kb_id: str,
         query_text: str,
         filter_expr: str | None,
         top_k: int,
@@ -42,7 +42,7 @@ class RetrievalVectorStore(Protocol):
     def hybrid_search(
         self,
         *,
-        topic_id: str,
+        kb_id: str,
         query_vector: list[float],
         query_text: str,
         filter_expr: str | None,
@@ -51,10 +51,10 @@ class RetrievalVectorStore(Protocol):
         """混合检索调试输出。"""
 
 
-def preview_topic_retrieval(
+def preview_kb_retrieval(
     *,
     store: FileStore,
-    topic_id: str,
+    kb_id: str,
     query: str,
     top_k: int = 5,
     tags: list[str] | None = None,
@@ -75,7 +75,7 @@ def preview_topic_retrieval(
             raise RuntimeError("Milvus retrieval requires embedding_provider and vector_store")
         return _preview_milvus_retrieval(
             store=store,
-            topic_id=topic_id,
+            kb_id=kb_id,
             query=query,
             query_analysis=query_analysis,
             top_k=effective_top_k,
@@ -87,7 +87,7 @@ def preview_topic_retrieval(
 
     return _preview_lexical_retrieval(
         store=store,
-        topic_id=topic_id,
+        kb_id=kb_id,
         query=query,
         query_analysis=query_analysis,
         top_k=effective_top_k,
@@ -137,9 +137,9 @@ def preview_space_retrieval(
         }
 
     per_kb_payloads = [
-        preview_topic_retrieval(
+        preview_kb_retrieval(
             store=store,
-            topic_id=kb_id,
+            kb_id=kb_id,
             query=query,
             top_k=top_k,
             tags=tags,
@@ -200,7 +200,7 @@ def preview_space_retrieval(
 def _preview_lexical_retrieval(
     *,
     store: FileStore,
-    topic_id: str,
+    kb_id: str,
     query: str,
     query_analysis: dict[str, Any],
     top_k: int,
@@ -210,7 +210,7 @@ def _preview_lexical_retrieval(
     fallback_reason: str | None,
 ) -> dict[str, Any]:
     candidate_sources = []
-    for source in store.list_sources(kb_id=topic_id):
+    for source in store.list_sources(kb_id=kb_id):
         if source_ids and source.source_id not in source_ids:
             continue
         if tags and not set(source.tags).intersection(tags):
@@ -242,7 +242,7 @@ def _preview_lexical_retrieval(
     return _base_response(
         query=query,
         query_analysis=query_analysis,
-        topic_id=topic_id,
+        kb_id=kb_id,
         tags=tags,
         source_ids=source_ids,
         dense_hits=[],
@@ -255,7 +255,7 @@ def _preview_lexical_retrieval(
 def _preview_milvus_retrieval(
     *,
     store: FileStore,
-    topic_id: str,
+    kb_id: str,
     query: str,
     query_analysis: dict[str, Any],
     top_k: int,
@@ -267,42 +267,50 @@ def _preview_milvus_retrieval(
     rewritten_query = str(query_analysis.get("rewritten_query", query) or query)
     query_tokens = list(query_analysis.get("keywords") or _query_tokens(rewritten_query))
     query_vector = embedding_provider.embed_query(rewritten_query)
-    filter_expr = build_search_filter(topic_id=topic_id, tags=tags, source_ids=source_ids)
     candidate_sources = _filtered_sources(
         store=store,
-        topic_id=topic_id,
+        kb_id=kb_id,
+        tags=tags,
+        source_ids=source_ids,
+    )
+    candidate_space_ids = {
+        source.space_id for source in candidate_sources if source.space_id
+    }
+    filter_expr = build_search_filter(
+        kb_id=kb_id,
+        space_id=next(iter(candidate_space_ids)) if len(candidate_space_ids) == 1 else None,
         tags=tags,
         source_ids=source_ids,
     )
     candidate_chunks = _filtered_chunks(
         store=store,
-        topic_id=topic_id,
+        kb_id=kb_id,
         tags=tags,
         source_ids=source_ids,
     )
     chunk_by_id = {chunk.chunk_id: chunk for chunk in candidate_chunks}
     parent_by_id = _parent_chunks_by_id(
         store=store,
-        topic_id=topic_id,
+        kb_id=kb_id,
         tags=tags,
         source_ids=source_ids,
     )
 
     search_limit = max(top_k * 4, 20)
     dense_raw = vector_store.search_dense(
-        topic_id=topic_id,
+        kb_id=kb_id,
         query_vector=query_vector,
         filter_expr=filter_expr,
         top_k=search_limit,
     )
     sparse_raw = vector_store.search_sparse(
-        topic_id=topic_id,
+        kb_id=kb_id,
         query_text=rewritten_query,
         filter_expr=filter_expr,
         top_k=search_limit,
     )
     hybrid_raw = vector_store.hybrid_search(
-        topic_id=topic_id,
+        kb_id=kb_id,
         query_vector=query_vector,
         query_text=rewritten_query,
         filter_expr=filter_expr,
@@ -316,7 +324,7 @@ def _preview_milvus_retrieval(
             score=float(hit.get("score", 0.0) or 0.0),
             term_similarity=0.0,
             vector_similarity=float(hit.get("score", 0.0) or 0.0),
-            default_topic_id=topic_id,
+            default_kb_id=kb_id,
         )
         for hit in dense_raw
     ]
@@ -375,7 +383,7 @@ def _preview_milvus_retrieval(
     return _base_response(
         query=query,
         query_analysis=query_analysis,
-        topic_id=topic_id,
+        kb_id=kb_id,
         tags=tags,
         source_ids=source_ids,
         dense_hits=dense_hits,
@@ -395,15 +403,15 @@ def _preview_milvus_retrieval(
                 "query_tokens": query_tokens,
                 "similarity_threshold": DEFAULT_SIMILARITY_THRESHOLD,
                 "vector_similarity_weight": DEFAULT_VECTOR_SIMILARITY_WEIGHT,
-                "dense_raw_hits": dense_raw[:20],
-                "sparse_raw_hits": sparse_raw[:20],
-                "hybrid_raw_hits": hybrid_raw[:20],
-                "milvus_dense_candidates": dense_candidates[:20],
-                "sparse_candidates": sparse_candidates[:20],
-                "fused_candidates": fused_candidates[:20],
-                "filtered_candidates": filtered_candidates[:20],
-                "reranked_candidates": reranked_candidates[:20],
-                "page_candidates": page_candidates[:20],
+                "dense_raw_hits": _public_payloads(dense_raw[:20]),
+                "sparse_raw_hits": _public_payloads(sparse_raw[:20]),
+                "hybrid_raw_hits": _public_payloads(hybrid_raw[:20]),
+                "milvus_dense_candidates": _public_payloads(dense_candidates[:20]),
+                "sparse_candidates": _public_payloads(sparse_candidates[:20]),
+                "fused_candidates": _public_payloads(fused_candidates[:20]),
+                "filtered_candidates": _public_payloads(filtered_candidates[:20]),
+                "reranked_candidates": _public_payloads(reranked_candidates[:20]),
+                "page_candidates": _public_payloads(page_candidates[:20]),
                 "parent_child_expansions": [
                     {
                         "chunk_id": item.get("chunk_id", ""),
@@ -421,7 +429,7 @@ def _base_response(
     *,
     query: str,
     query_analysis: dict[str, Any],
-    topic_id: str,
+    kb_id: str,
     tags: list[str],
     source_ids: list[str],
     dense_hits: list[dict[str, Any]],
@@ -435,7 +443,7 @@ def _base_response(
         "rewritten_query": str(query_analysis.get("rewritten_query", query) or query),
         "query_analysis": query_analysis,
         "filters": {
-            "topic_id": topic_id,
+            "kb_id": kb_id,
             "tags": tags,
             "source_ids": source_ids,
         },
@@ -490,12 +498,12 @@ def _hit_sort_key(hit: dict[str, Any]) -> tuple[float, float, float]:
 def _filtered_chunks(
     *,
     store: FileStore,
-    topic_id: str,
+    kb_id: str,
     tags: list[str],
     source_ids: list[str],
 ) -> list[Chunk]:
     chunks: list[Chunk] = []
-    for source in store.list_sources(kb_id=topic_id):
+    for source in store.list_sources(kb_id=kb_id):
         if source_ids and source.source_id not in source_ids:
             continue
         if tags and not set(source.tags).intersection(tags):
@@ -511,12 +519,12 @@ def _filtered_chunks(
 def _parent_chunks_by_id(
     *,
     store: FileStore,
-    topic_id: str,
+    kb_id: str,
     tags: list[str],
     source_ids: list[str],
 ) -> dict[str, Chunk]:
     parents: dict[str, Chunk] = {}
-    for source in store.list_sources(kb_id=topic_id):
+    for source in store.list_sources(kb_id=kb_id):
         if source_ids and source.source_id not in source_ids:
             continue
         if tags and not set(source.tags).intersection(tags):
@@ -547,12 +555,12 @@ def _is_primary_retrieval_payload(payload: dict[str, Any]) -> bool:
 def _filtered_sources(
     *,
     store: FileStore,
-    topic_id: str,
+    kb_id: str,
     tags: list[str],
     source_ids: list[str],
 ):
     sources = []
-    for source in store.list_sources(kb_id=topic_id):
+    for source in store.list_sources(kb_id=kb_id):
         if source_ids and source.source_id not in source_ids:
             continue
         if tags and not set(source.tags).intersection(tags):
@@ -611,12 +619,12 @@ def _row_candidate(
     score: float,
     term_similarity: float,
     vector_similarity: float,
-    default_topic_id: str,
+    default_kb_id: str,
 ) -> dict[str, Any]:
     payload = _row_to_payload(
         row=row,
         fallback_chunk=fallback_chunk,
-        default_topic_id=default_topic_id,
+        default_kb_id=default_kb_id,
     )
     payload["score"] = float(score)
     payload["similarity"] = float(score)
@@ -630,7 +638,7 @@ def _row_to_payload(
     *,
     row: dict[str, Any],
     fallback_chunk: Chunk | None,
-    default_topic_id: str,
+    default_kb_id: str,
 ) -> dict[str, Any]:
     metadata = row.get("metadata")
     if isinstance(metadata, dict):
@@ -672,7 +680,17 @@ def _row_to_payload(
         ),
         "topic_id": str(
             row.get("topic_id")
-            or (fallback_chunk.topic_id if fallback_chunk is not None else default_topic_id)
+            or row.get("kb_id")
+            or (fallback_chunk.topic_id if fallback_chunk is not None else default_kb_id)
+        ),
+        "kb_id": str(
+            row.get("kb_id")
+            or row.get("topic_id")
+            or (fallback_chunk.kb_id if fallback_chunk is not None else default_kb_id)
+        ),
+        "space_id": str(
+            row.get("space_id")
+            or (fallback_chunk.space_id if fallback_chunk is not None else "")
         ),
         "text": text,
         "title": title,
@@ -878,6 +896,7 @@ def _expand_parent_hits(
 
 def _preview_hit(*, chunk: Chunk, score: float, explanation: str) -> dict[str, Any]:
     payload = asdict(chunk)
+    payload.pop("topic_id", None)
     payload["score"] = round(score, 4)
     payload["similarity"] = round(score, 4)
     payload["snippet"] = chunk.text[:220]
@@ -887,6 +906,7 @@ def _preview_hit(*, chunk: Chunk, score: float, explanation: str) -> dict[str, A
 
 def _milvus_hit(*, hit: dict[str, Any], explanation: str) -> dict[str, Any]:
     payload = dict(hit)
+    payload.pop("topic_id", None)
     payload["score"] = float(payload.get("score", 0.0) or 0.0)
     payload["similarity"] = float(payload.get("similarity", payload.get("score", 0.0)) or 0.0)
     payload["snippet"] = str(payload.get("snippet") or payload.get("text") or "")[:220]
@@ -895,6 +915,16 @@ def _milvus_hit(*, hit: dict[str, Any], explanation: str) -> dict[str, Any]:
     payload.setdefault("block_ids", [])
     payload.setdefault("tags", [])
     payload.setdefault("metadata", {})
+    return payload
+
+
+def _public_payloads(rows: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    return [_public_payload(row) for row in rows]
+
+
+def _public_payload(row: dict[str, Any]) -> dict[str, Any]:
+    payload = dict(row)
+    payload.pop("topic_id", None)
     return payload
 
 

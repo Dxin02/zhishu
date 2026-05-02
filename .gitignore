@@ -6,7 +6,9 @@
 .codex/
 .zhishu/
 output/
-docs/
+docs/*
+!docs/agent/
+!docs/agent/**
 tests/
 testing/
 evaluation/

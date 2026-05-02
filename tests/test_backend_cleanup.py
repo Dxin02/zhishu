@@ -47,7 +47,7 @@ def test_evaluation_scripts_follow_space_kb_and_artifact_conventions() -> None:
     assert "create_default_kb" in ingest_text
     assert "chat_in_space" in chat_text
     assert "preview_space_retrieval" in retrieve_text
-    assert "preview_space_retrieval" in chat_text
+    assert "build_retrieve_knowledge_executor" in chat_text
     assert "chat_on_topic" not in chat_text
     assert "preview_topic_retrieval" not in retrieve_text
     assert "preview_topic_retrieval" not in chat_text
