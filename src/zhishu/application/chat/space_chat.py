@@ -5,6 +5,7 @@ from dataclasses import asdict
 from typing import Any
 
 from zhishu.core.time import utc_now
+from zhishu.application.chat.session_summary import build_session_context
 from zhishu.domain.sessions import ChatMessage, ChatSession
 from zhishu.infrastructure.storage.file_store import FileStore
 
@@ -79,6 +80,10 @@ async def chat_in_space(
         updated_at=now,
     )
     store.save_space_chat_session(session)
+    session_context = build_session_context(
+        summary_text=session.summary,
+        messages=history_messages,
+    )
     store.save_space_chat_message(
         space_id=space_id,
         session_id=resolved_session_id,
@@ -89,8 +94,8 @@ async def chat_in_space(
         space_id=space_id,
         query=query,
         session_id=resolved_session_id,
-        history=[_message_to_dict(message) for message in history_messages],
-        session_summary=session.summary,
+        history=session_context.history,
+        session_summary=session_context.summary.to_text(),
         kb_ids=kb_ids,
         tags=tags,
         source_ids=source_ids,

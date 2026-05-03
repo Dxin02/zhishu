@@ -6,6 +6,11 @@ from typing import Any
 from zhishu.application.agent.context_builder import ContextBuilder
 from zhishu.application.agent.intent_router import IntentRouter
 from zhishu.application.agent.tool_registry import AgentToolRegistry
+from zhishu.application.chat.session_summary import (
+    SessionSummary,
+    build_retrieval_hint,
+    update_session_summary,
+)
 from zhishu.core.time import utc_now
 
 
@@ -88,6 +93,7 @@ class ControlledAgentLoop:
         top_k: int = 5,
     ) -> SpaceTurnResult:
         tool_definitions = self.tool_registry.list_tool_definitions()
+        session_state = SessionSummary.from_text(session_summary)
         if self._should_answer_directly(query):
             messages = self.context_builder.build_direct_space_messages(
                 space_id=space_id,
@@ -106,14 +112,20 @@ class ControlledAgentLoop:
                     query=query,
                     answer=answer,
                     prior_summary=session_summary,
+                    citations=[],
                 ),
             )
 
+        retrieval_query = self._build_retrieval_query(
+            query=query,
+            history=history,
+            session_summary=session_state,
+        )
         tool_result = await self.tool_registry.execute(
             "retrieve_knowledge",
             space_id=space_id,
             session_id=session_id,
-            query=query,
+            query=retrieval_query,
             kb_ids=kb_ids or [],
             tags=tags or [],
             source_ids=source_ids or [],
@@ -126,7 +138,7 @@ class ControlledAgentLoop:
             "session_id": session_id,
             "tool_name": "retrieve_knowledge",
             "arguments": {
-                "query": query,
+                "query": retrieval_query,
                 "kb_ids": kb_ids or [],
                 "source_ids": source_ids or [],
                 "top_k": top_k,
@@ -160,8 +172,75 @@ class ControlledAgentLoop:
                 query=query,
                 answer=answer,
                 prior_summary=session_summary,
+                citations=citations,
             ),
         )
+
+    def _build_retrieval_query(
+        self,
+        *,
+        query: str,
+        history: list[dict[str, Any]],
+        session_summary: SessionSummary,
+    ) -> str:
+        normalized = " ".join(query.split()).strip()
+        if not normalized:
+            return query
+
+        summary_hint = build_retrieval_hint(session_summary)
+        if not self._looks_like_followup(normalized):
+            return query
+
+        prior_user = self._last_history_content(history, role="user")
+        context = self._compact_for_retrieval(prior_user, limit=140)
+        parts = []
+        if context:
+            parts.append(f"Previous user question: {context}")
+        elif summary_hint:
+            parts.append(f"Session summary:\n{summary_hint}")
+        if not parts:
+            return query
+        return f"{normalized}\n" + "\n".join(parts)
+
+    def _looks_like_followup(self, query: str) -> bool:
+        lowered = query.lower()
+        markers = (
+            " it ",
+            " its ",
+            " this ",
+            " that ",
+            " method",
+            " approach",
+            " you just",
+            " above",
+            "刚才",
+            "上面",
+            "上述",
+            "它",
+            "这个",
+            "这种",
+            "该方法",
+            "继续",
+        )
+        padded = f" {lowered} "
+        return any(marker in padded for marker in markers)
+
+    def _last_history_content(self, history: list[dict[str, Any]], *, role: str) -> str:
+        for item in reversed(history):
+            if item.get("role") != role:
+                continue
+            content = str(item.get("content") or "").strip()
+            if content:
+                return content
+        return ""
+
+    def _compact_for_retrieval(self, content: str, *, limit: int) -> str:
+        compacted = " ".join(content.split()).strip()
+        if not compacted:
+            return ""
+        if len(compacted) <= limit:
+            return compacted
+        return compacted[:limit].rstrip()
 
     def _should_answer_directly(self, query: str) -> bool:
         normalized = query.strip().lower()
@@ -170,9 +249,20 @@ class ControlledAgentLoop:
         direct_markers = ("好的", "继续", "ok", "继续吧", "明白", "收到")
         return len(normalized) <= 12 and any(marker in normalized for marker in direct_markers)
 
-    def _summarize_session(self, *, query: str, answer: str, prior_summary: str) -> str:
-        parts = [part.strip() for part in (prior_summary, f"latest_user: {query}", f"latest_assistant: {answer}") if part.strip()]
-        return "\n".join(parts[-3:])
+    def _summarize_session(
+        self,
+        *,
+        query: str,
+        answer: str,
+        prior_summary: str,
+        citations: list[dict[str, Any]],
+    ) -> str:
+        return update_session_summary(
+            prior=SessionSummary.from_text(prior_summary),
+            query=query,
+            answer=answer,
+            citations=citations,
+        ).to_text()
 
 
 ConversationOrchestrator = ControlledAgentLoop

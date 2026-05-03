@@ -2,6 +2,8 @@ from __future__ import annotations
 
 from typing import Any
 
+from zhishu.application.chat.session_summary import format_session_summary_for_prompt
+
 
 class ContextBuilder:
     """Builds bounded model context from the current turn, evidence, and allowed tools."""
@@ -77,6 +79,7 @@ class ContextBuilder:
         session_summary: str,
         tools: list[dict[str, Any]],
     ) -> list[dict[str, str]]:
+        formatted_summary = format_session_summary_for_prompt(session_summary)
         return [
             {
                 "role": "system",
@@ -95,7 +98,7 @@ class ContextBuilder:
                     [
                         f"space_id: {space_id}",
                         f"session_id: {session_id}",
-                        f"session_summary: {session_summary or '(none)'}",
+                        f"session_summary: {formatted_summary}",
                         "recent_history:",
                         self._render_history(history),
                         f"当前问题: {query}",
@@ -118,6 +121,7 @@ class ContextBuilder:
         citations = tool_result.get("citations") or []
         related_hits = tool_result.get("related_hits") or []
         rewritten_query = str(tool_result.get("rewritten_query") or query)
+        formatted_summary = format_session_summary_for_prompt(session_summary)
         return [
             {
                 "role": "system",
@@ -126,6 +130,7 @@ class ContextBuilder:
                         "你是知枢的资料精读助手。",
                         "回答时先给出资料直接支持的结论，并优先引用当前证据。",
                         "如果资料较少但问题仍值得继续解释，可以再给出基于现有资料的解释性补充。",
+                        "数字、对比结论和原文引用只能来自“可用证据”，不能来自“补充上下文”。",
                         "解释性补充必须和资料内结论明确区分，不要把解释性补充伪装成资料原文结论。",
                         "如果资料连核心结论都不足，请明确说明“当前资料不足以直接支持完整回答”。",
                         f"allowed_tools: {', '.join(tool['name'] for tool in tools)}",
@@ -138,7 +143,7 @@ class ContextBuilder:
                     [
                         f"space_id: {space_id}",
                         f"session_id: {session_id}",
-                        f"session_summary: {session_summary or '(none)'}",
+                        f"session_summary: {formatted_summary}",
                         "recent_history:",
                         self._render_history(history),
                         f"原始问题: {query}",

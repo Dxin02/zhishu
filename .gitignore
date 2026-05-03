@@ -10,6 +10,9 @@ docs/*
 !docs/agent/
 !docs/agent/**
 tests/
+!tests/
+tests/*
+!tests/test_session_summary.py
 testing/
 evaluation/
 AGENTS.md

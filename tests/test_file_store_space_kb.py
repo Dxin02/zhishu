@@ -40,11 +40,17 @@ def test_source_artifacts_live_under_kb_path(tmp_path: Path):
 
 def test_space_chat_session_persists_summary_and_timestamps(tmp_path: Path) -> None:
     store = FileStore(tmp_path)
+    summary_updated_at = utc_now()
+    last_user_message_at = utc_now()
+    last_assistant_message_at = utc_now()
     session = ChatSession(
         session_id="session_001",
         space_id="space_ai",
         title="attention",
         summary="User is reviewing transformer notes.",
+        summary_updated_at=summary_updated_at,
+        last_user_message_at=last_user_message_at,
+        last_assistant_message_at=last_assistant_message_at,
         created_at=utc_now(),
         updated_at=utc_now(),
     )
@@ -55,6 +61,9 @@ def test_space_chat_session_persists_summary_and_timestamps(tmp_path: Path) -> N
     assert restored is not None
     assert restored.summary == "User is reviewing transformer notes."
     assert restored.session_id == "session_001"
+    assert restored.summary_updated_at == summary_updated_at
+    assert restored.last_user_message_at == last_user_message_at
+    assert restored.last_assistant_message_at == last_assistant_message_at
 
 
 def test_space_chat_tool_trace_round_trip(tmp_path: Path) -> None:

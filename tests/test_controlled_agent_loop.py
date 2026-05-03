@@ -5,6 +5,7 @@ from zhishu.application.agent.intent_router import IntentRouter
 from zhishu.application.agent.orchestrator import ControlledAgentLoop
 from zhishu.application.agent.tools import RetrieveKnowledgeTool
 from zhishu.application.agent.tool_registry import AgentToolRegistry
+from zhishu.application.chat.session_summary import SessionSummary
 
 
 class FakeLLM:
@@ -161,6 +162,161 @@ async def test_controlled_agent_loop_uses_history_summary_and_tool_results() -> 
     assert "We are studying Marxism notes." in rendered
     assert "上次看到唯物论" in rendered
     assert "主观能动性必须以尊重客观规律为前提。" in rendered
+
+
+@pytest.mark.asyncio
+async def test_followup_turn_enriches_retrieval_query_from_history() -> None:
+    llm = FakeLLM(responses=["grounded answer"])
+    captured_kwargs = {}
+
+    async def execute_retrieval(**kwargs):
+        captured_kwargs.update(kwargs)
+        return {
+            "rewritten_query": kwargs["query"],
+            "citations": [
+                {
+                    "source_id": "src_001",
+                    "chunk_id": "chunk_001",
+                    "title": "DFlash",
+                    "section_path": ["Conclusion"],
+                    "citation_anchor": "b1",
+                    "snippet": "DFlash confines diffusion models to block-level drafting.",
+                    "score": 0.9,
+                }
+            ],
+            "retrieval": {"mode": "milvus", "used_hit_count": 1},
+        }
+
+    loop = ControlledAgentLoop(
+        llm=llm,
+        tool_registry=AgentToolRegistry(
+            tools={"retrieve_knowledge": RetrieveKnowledgeTool(executor=execute_retrieval)}
+        ),
+    )
+
+    result = await loop.run_space_turn(
+        space_id="space_ai",
+        session_id="session_001",
+        query="That method you just described: what speedup does it report?",
+        history=[
+            {"role": "user", "content": "How does DFlash use diffusion models for drafting?"},
+            {
+                "role": "assistant",
+                "content": "DFlash confines diffusion models to block-level drafting.",
+            },
+        ],
+        session_summary="",
+        kb_ids=["kb_default"],
+        source_ids=[],
+        retrieval_mode="milvus",
+    )
+
+    assert captured_kwargs["query"].startswith(
+        "That method you just described: what speedup does it report?"
+    )
+    assert "How does DFlash use diffusion models for drafting?" in captured_kwargs["query"]
+    assert "Previous user question:" in captured_kwargs["query"]
+    assert "block-level drafting" not in captured_kwargs["query"]
+    assert result.tool_traces[0]["arguments"]["query"] == captured_kwargs["query"]
+    assert result.rewritten_query == captured_kwargs["query"]
+
+
+@pytest.mark.asyncio
+async def test_followup_retrieval_query_uses_structured_session_summary() -> None:
+    llm = FakeLLM(responses=["grounded answer"])
+    captured_kwargs = {}
+
+    async def execute_retrieval(**kwargs):
+        captured_kwargs.update(kwargs)
+        return {
+            "rewritten_query": kwargs["query"],
+            "citations": [
+                {
+                    "source_id": "src_001",
+                    "chunk_id": "chunk_speed",
+                    "title": "DFlash",
+                    "section_path": ["5.1. Instruct Models"],
+                    "citation_anchor": "p6#b0090",
+                    "snippet": "DFlash reports a 2.4x improvement over EAGLE-3.",
+                    "score": 0.9,
+                }
+            ],
+            "retrieval": {"mode": "milvus", "used_hit_count": 1},
+        }
+
+    loop = ControlledAgentLoop(
+        llm=llm,
+        tool_registry=AgentToolRegistry(
+            tools={"retrieve_knowledge": RetrieveKnowledgeTool(executor=execute_retrieval)}
+        ),
+    )
+    summary = SessionSummary(
+        topic="DFlash",
+        current_focus="diffusion drafting",
+        active_entities=["DFlash", "EAGLE-3"],
+        last_discussed_sections=["5.1. Instruct Models"],
+    ).to_text()
+
+    await loop.run_space_turn(
+        space_id="space_ai",
+        session_id="session_001",
+        query="What about its reported speedup?",
+        history=[],
+        session_summary=summary,
+        kb_ids=["kb_default"],
+        source_ids=[],
+        retrieval_mode="milvus",
+    )
+
+    assert "What about its reported speedup?" in captured_kwargs["query"]
+    assert "DFlash" in captured_kwargs["query"]
+    assert "EAGLE-3" in captured_kwargs["query"]
+    assert "5.1. Instruct Models" in captured_kwargs["query"]
+
+
+@pytest.mark.asyncio
+async def test_followup_retrieval_query_prefers_previous_user_over_noisy_summary() -> None:
+    llm = FakeLLM(responses=["grounded answer"])
+    captured_kwargs = {}
+
+    async def execute_retrieval(**kwargs):
+        captured_kwargs.update(kwargs)
+        return {
+            "rewritten_query": kwargs["query"],
+            "citations": [{"chunk_id": "chunk_001", "snippet": "answer", "score": 0.9}],
+            "retrieval": {"mode": "milvus", "used_hit_count": 1},
+        }
+
+    loop = ControlledAgentLoop(
+        llm=llm,
+        tool_registry=AgentToolRegistry(
+            tools={"retrieve_knowledge": RetrieveKnowledgeTool(executor=execute_retrieval)}
+        ),
+    )
+    noisy_summary = SessionSummary(
+        topic="Abstract",
+        current_focus="How does it use diffusion models for drafting?",
+        active_entities=["PARD", "Conclusion", "Key", "Value"],
+        last_discussed_sections=["Acknowledgements > References"],
+    ).to_text()
+
+    await loop.run_space_turn(
+        space_id="space_ai",
+        session_id="session_001",
+        query="That method you just described: what speedup does it report compared with EAGLE-3?",
+        history=[
+            {"role": "user", "content": "How does it use diffusion models for drafting?"},
+            {"role": "assistant", "content": "It uses block diffusion for drafting."},
+        ],
+        session_summary=noisy_summary,
+        kb_ids=["kb_default"],
+        source_ids=[],
+        retrieval_mode="milvus",
+    )
+
+    assert "Previous user question: How does it use diffusion models for drafting?" in captured_kwargs["query"]
+    assert "Session summary:" not in captured_kwargs["query"]
+    assert "Acknowledgements" not in captured_kwargs["query"]
 
 
 @pytest.mark.asyncio
@@ -356,3 +512,103 @@ def test_select_citations_prefers_conceptual_hits_over_setup_and_display_noise()
         "chunk_trace",
         "chunk_display",
     ]
+
+
+def test_select_citations_uses_full_chunk_text_for_grounded_prompt() -> None:
+    from zhishu.application.agent.tools import select_citations
+
+    preview = {
+        "reranked_hits": [
+            {
+                "chunk_id": "chunk_speedup",
+                "source_id": "src_001",
+                "title": "DFlash",
+                "section_path": ["5.1. Instruct Models"],
+                "citation_anchor": "p6#b0090",
+                "snippet": "5.1. Instruct Models\nIn this section, we evaluate DFlash...",
+                "text": (
+                    "5.1. Instruct Models\n"
+                    "In this section, we evaluate DFlash against EAGLE-3. "
+                    "DFlash achieves an average speedup of 4.9x over the "
+                    "autoregressive baseline, corresponding to a 2.4x improvement "
+                    "over EAGLE-3."
+                ),
+                "score": 0.9,
+            }
+        ]
+    }
+
+    selected = select_citations(preview, top_k=1)
+
+    assert "2.4x improvement over EAGLE-3" in selected[0]["snippet"]
+
+
+def test_select_citations_prioritizes_query_specific_numeric_evidence() -> None:
+    from zhishu.application.agent.tools import select_citations
+
+    preview = {
+        "query_analysis": {
+            "rewritten_query": "What speedup does DFlash report compared with EAGLE-3?",
+            "keywords": ["speedup", "dflash", "eagle", "3"],
+        },
+        "reranked_hits": [
+            {
+                "chunk_id": "chunk_abstract",
+                "source_id": "src_001",
+                "title": "DFlash",
+                "section_path": ["Abstract"],
+                "citation_anchor": "p1#b0002",
+                "text": "DFlash is a speculative decoding framework.",
+                "score": 0.95,
+            },
+            {
+                "chunk_id": "chunk_speed",
+                "source_id": "src_001",
+                "title": "DFlash",
+                "section_path": ["5.1. Instruct Models"],
+                "citation_anchor": "p6#b0090",
+                "text": (
+                    "DFlash achieves an average speedup of 4.9x over the "
+                    "autoregressive baseline, corresponding to a 2.4x improvement "
+                    "over EAGLE-3."
+                ),
+                "score": 0.72,
+            },
+        ],
+    }
+
+    selected = select_citations(preview, top_k=2)
+
+    assert [item["chunk_id"] for item in selected] == ["chunk_speed", "chunk_abstract"]
+
+
+def test_select_citations_skips_acknowledgements_and_references() -> None:
+    from zhishu.application.agent.tools import select_citations
+
+    preview = {
+        "query_analysis": {"rewritten_query": "What problem does DFlash solve?"},
+        "reranked_hits": [
+            {
+                "chunk_id": "chunk_refs",
+                "source_id": "src_001",
+                "title": "DFlash",
+                "section_path": ["Acknowledgements", "References"],
+                "citation_anchor": "p9#b0129",
+                "text": "Acknowledgements References The authors thank collaborators.",
+                "score": 0.99,
+            },
+            {
+                "chunk_id": "chunk_abstract",
+                "source_id": "src_001",
+                "title": "DFlash",
+                "section_path": ["Abstract"],
+                "citation_anchor": "p1#b0002",
+                "text": "DFlash solves sequential decoding latency with parallel drafting.",
+                "score": 0.7,
+            },
+        ],
+    }
+
+    selected = select_citations(preview, top_k=2)
+
+    assert [item["chunk_id"] for item in selected] == ["chunk_abstract"]

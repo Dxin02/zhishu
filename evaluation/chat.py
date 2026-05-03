@@ -8,6 +8,8 @@ from __future__ import annotations
 
 import argparse
 import asyncio
+from dataclasses import asdict
+from datetime import datetime
 from pathlib import Path
 from typing import Any
 
@@ -108,6 +110,13 @@ async def async_main(args: argparse.Namespace) -> None:
             lines.append(f"  snippet={str(citation.get('snippet') or '').strip()}")
         append_log(log_path, f"Turn {index}", "\n".join(lines))
 
+    session_snapshot = {
+        "session": _to_jsonable(store.get_space_chat_session(space_id, session_id)),
+        "messages": _to_jsonable(store.list_space_chat_messages(space_id, session_id)),
+        "tool_traces": store.list_space_chat_tool_traces(space_id, session_id),
+    }
+    write_json(run_dir / "session.json", session_snapshot)
+
     manifest = {
         "module": "chat",
         "run_dir": str(run_dir),
@@ -131,8 +140,10 @@ async def async_main(args: argparse.Namespace) -> None:
     print("你现在应该检查：")
     print("1. 每个 turn-xx.json 里的 answer、grounded、citations。")
     print("2. inspect.log 里每轮问答摘要，确认回答是不是像人话。")
-    print("3. 如果 citation 不对，回头先查 retrieval，再查 chunks。")
+    print("3. session.json 里的 messages、summary 和 tool_traces。")
+    print("4. 如果 citation 不对，回头先查 retrieval，再查 chunks。")
     print(f"日志: {log_path}")
+    print(f"会话快照: {run_dir / 'session.json'}")
     for item in turns:
         print(f"轮次文件: {item['path']}")
 
@@ -192,6 +203,20 @@ def build_agent_loop(name: str, *, store: FileStore) -> Any:
         }
     )
     return ControlledAgentLoop(llm=build_chat_llm_from_env(), tool_registry=tool_registry)
+
+
+def _to_jsonable(value: Any) -> Any:
+    if value is None:
+        return None
+    if hasattr(value, "__dataclass_fields__"):
+        return _to_jsonable(asdict(value))
+    if isinstance(value, datetime):
+        return value.isoformat()
+    if isinstance(value, list):
+        return [_to_jsonable(item) for item in value]
+    if isinstance(value, dict):
+        return {str(key): _to_jsonable(item) for key, item in value.items()}
+    return value
 
 
 def interactive_queries() -> list[str]:

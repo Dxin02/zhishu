@@ -450,6 +450,21 @@ def _chat_session_from_dict(data: dict[str, Any]) -> ChatSession:
         title=data.get("title", ""),
         messages=[],
         summary=data.get("summary", ""),
+        summary_updated_at=(
+            _parse_datetime(data["summary_updated_at"])
+            if data.get("summary_updated_at")
+            else None
+        ),
+        last_user_message_at=(
+            _parse_datetime(data["last_user_message_at"])
+            if data.get("last_user_message_at")
+            else None
+        ),
+        last_assistant_message_at=(
+            _parse_datetime(data["last_assistant_message_at"])
+            if data.get("last_assistant_message_at")
+            else None
+        ),
         created_at=_parse_datetime(data["created_at"]),
         updated_at=_parse_datetime(data["updated_at"]),
     )
