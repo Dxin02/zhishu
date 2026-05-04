@@ -252,13 +252,13 @@ curl --noproxy '*' http://127.0.0.1:8001/health
 ```bash
 source /home/wdx/miniconda3/etc/profile.d/conda.sh
 conda activate zhishu
-PYTHONPATH=src:. python scripts/dev_api.py
+PYTHONPATH=backend/src:. python scripts/dev_api.py
 ```
 
 说明：
 
 - 这个 launcher 会固定使用 `127.0.0.1:8000`
-- 如果旧的 zhishu `uvicorn apps.api.main:app` 进程，或其残留的 `multiprocessing.spawn` 子进程还占着 `8000`，它会先自动清理再启动
+- 如果旧的 zhishu `uvicorn zhishu.api.main:app` 进程，或其残留的 `multiprocessing.spawn` 子进程还占着 `8000`，它会先自动清理再启动
 - 如果 `8000` 被别的非 zhishu 服务占用，它会拒绝自动杀进程，并把占用信息打印出来
 
 健康检查：
@@ -306,7 +306,7 @@ npm run web:dev
 
 `Port 8000 is occupied` / `Address already in use`
 
-- 优先用 `PYTHONPATH=src:. python scripts/dev_api.py`
+- 优先用 `PYTHONPATH=backend/src:. python scripts/dev_api.py`
 - 这个脚本会自动清理当前仓库的旧 `uvicorn` 或 reload 残留进程
 - 如果提示被非 zhishu 进程占用，说明真有别的服务占着 `8000`，需要先处理那个进程
 
@@ -327,8 +327,8 @@ npm run web:dev
 
 ```text
 zhishu/
-├── apps/api/       # FastAPI 入口
-├── apps/web/       # Vite + React 前端
+├── frontend/       # Vite + React 前端
+├── backend/        # FastAPI + zhishu Python 包
 ├── docs/           # 本地开发说明、计划和阶段状态
 ├── .artifacts/     # 真实验证产物说明
 ├── README.md       # 项目说明

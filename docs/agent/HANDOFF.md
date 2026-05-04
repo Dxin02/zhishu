@@ -2,30 +2,38 @@
 
 ## 本轮目标
 
-整理并固定当前 `Chat-first` 前端/文档状态，作为进入后端阶段前的一版基线提交。
+按已批准的 spec 执行仓库 phase 1 结构迁移，把真实工程根目录收口为 `frontend/ + backend/`，先解决用户拿到仓库后看不清前后端边界的问题。
 
 ## 本轮修改
 
-- 更新 `README.md`
-  - 补齐当前真实启动方式：`scripts/dev_api.py`、`npm run web:dev`
-  - 补齐固定端口与常见排障说明
-  - 记录当前真实交互路径：无资料直聊 -> 创建 space -> 输入栏上传 PDF -> 资料库查看 -> grounded chat
-- 更新 `docs/agent/CURRENT_STATE.md`
-  - 记录前端 `Chat-first` 工作台已基本可演示
-  - 修正文档中过时的 citation 描述：现在是默认折叠、弱化展示、随 session restore 持久化
-  - 把下一步优先级切到后端 `space` 级资料概览能力
-- 更新 `docs/agent/MODULE_STATUS.md`
-  - 明确前端当前状态和 citation 当前真实行为
-  - 明确后端当前缺的是 source-level catalog / corpus overview，而不是前端连通性
-- 更新 `docs/agent/TASK_BACKLOG.md`
-  - 新增后端主线 backlog：`list_space_sources / describe_space_catalog`
-  - 明确多 source / 多 session baseline 是接下来的后端重点
-- 更新 `docs/agent/HANDOFF.md`
-  - 收口为当前阶段基线和后端下一步建议
+- 真实前端工程从 `apps/web` 平移到 `frontend/`。
+- 真实后端 Python 包从 `src/zhishu` 平移到 `backend/src/zhishu/`。
+- 新增唯一 FastAPI 入口：`backend/src/zhishu/api/main.py`。
+- `backend/src/zhishu/devtools/api_launcher.py` 改为使用 `zhishu.api.main:app`。
+- 根目录 `scripts/dev_api.py` 改为后端代理，并自动补齐 `backend/src` 到 `sys.path` 和 `PYTHONPATH`。
+- 根目录 `scripts/dev_web.mjs` 改为直接在 `frontend/` 下启动 Vite。
+- 根目录 `package.json` 改成轻代理脚本，不再使用旧 workspace 指向。
+- 新增 `backend/pyproject.toml` 作为后端打包配置；根目录 `pyproject.toml` 收口为仓库工具配置层。
+- API tests 从 `from apps.api.main import create_app` 切到 `from zhishu.api.main import create_app`。
+- `tests/test_backend_cleanup.py`、README 和 agent docs 已更新到新路径。
+- 删除旧 `apps/` 和旧 `src/` 根目录。
 
 ## 修改文件
 
+- `frontend/*`
+- `backend/pyproject.toml`
+- `backend/src/zhishu/api/main.py`
+- `backend/src/zhishu/devtools/api_launcher.py`
+- `package.json`
+- `pyproject.toml`
+- `scripts/dev_api.py`
+- `scripts/dev_web.mjs`
 - `README.md`
+- `tests/test_api_launcher.py`
+- `tests/test_backend_cleanup.py`
+- `tests/test_jobs_api.py`
+- `tests/test_sources_api.py`
+- `tests/test_space_chat_api.py`
 - `docs/agent/CURRENT_STATE.md`
 - `docs/agent/MODULE_STATUS.md`
 - `docs/agent/TASK_BACKLOG.md`
@@ -33,65 +41,68 @@
 
 ## 已验证
 
-后端 targeted pytest：
-
-```bash
-source /home/wdx/miniconda3/etc/profile.d/conda.sh && conda activate zhishu && PYTHONPATH=src:. pytest tests/test_controlled_agent_loop.py::test_select_citations_preserves_media_metadata_for_chat_preview tests/test_space_chat_api.py::test_chat_in_space_persists_citations_for_session_restore -q
-```
-
-结果：
-
-```text
-2 passed
-```
-
 前端 build：
 
 ```bash
-npm --workspace apps/web run build
+npm --prefix frontend run build
 ```
 
 结果：
 
 ```text
-build passed
+built in 607ms
 ```
 
-前端 targeted tests：
+focused backend regressions：
 
 ```bash
-npm --workspace apps/web run test -- --run src/chat/renderMessage.test.ts src/api/client.test.ts
+PYTHONPATH=backend/src:. pytest tests/test_api_launcher.py tests/test_sources_api.py::test_delete_source_and_space_routes tests/test_space_chat_api.py::test_delete_workspace_chat_session_route tests/test_milvus_adapter.py::test_milvus_adapter_delete_source_accepts_list_result tests/test_backend_cleanup.py -q
 ```
 
 结果：
 
 ```text
-tests passed
+15 passed in 0.93s
+```
+
+route-load smoke：
+
+```bash
+PYTHONPATH=backend/src:. python - <<'PY'
+from zhishu.api.main import create_app
+app = create_app()
+print(sum(1 for route in app.routes if '/api/' in getattr(route, 'path', '')))
+PY
+```
+
+结果：
+
+```text
+38
 ```
 
 ## 未验证
 
 - 未跑全量 pytest。
 - 未跑真实浏览器点击级别 smoke。
-- 未做新的真实多 source / 多 session 后端 baseline。
+- 未重新固定新的真实演示 artifact。
 
 ## 未解决问题
 
-- 当前后端对“知识库里有什么内容”这类 corpus-level 问题回答可能不完整。
-- 根因不是前端，而是 agent 主工具仍偏向 chunk retrieval，没有 source-level 目录概览能力。
-- 多 source / 多 session 长时使用还没有跑真实 baseline。
+- phase 2 的目录清洗还没做：`tests/`、`evaluation/`、`scripts/` 仍在根目录。
+- 当前 worktree 仍包含未提交的历史功能改动与本轮结构迁移改动混在一起，需要提交时小心挑选范围。
+- 后端对“知识库里有什么内容”这类 source-level 目录问题依然没有本质解法。
 
 ## 影响范围
 
-- 本轮主要影响文档、handoff 和阶段状态描述。
-- 不引入新的 parser/RAG schema/report/memory 设计。
+- 本轮只改仓库结构、启动入口、路径引用和文档。
+- 不改变 parser / RAG / chat / session 的产品行为。
 
 ## 下一步建议
 
-1. 先做后端 `space` 级资料概览能力，不要继续优先打磨前端。
-2. 推荐新增 `list_space_sources` / `describe_space_catalog` 一类能力，并让 chat 对资料目录型问题优先走这条链路。
-3. 然后准备真实多 source / 多 session 数据，验证概览回答、session 隔离和 source 区分。
-4. 再往后再评估是否把规则式 `SessionSummary` 升级为 LLM 结构化总结。
+1. 先提交当前 phase 1 结构迁移。
+2. 然后单开 phase 2，继续清洗 `tests/`、`evaluation/`、`scripts/` 目录边界。
+3. 结构稳定后，再回到后端资料目录概览能力，而不是继续做零碎 UI 修补。
 
 ## 给下一个 session 的启动提示词
 
@@ -105,29 +116,14 @@ tests passed
 - docs/agent/TASK_BACKLOG.md
 - docs/agent/HANDOFF.md
 
-当前前端 `Chat-first` 工作台已基本成型，不要再优先做零碎 UI 修补。真实重点转到后端。
+当前仓库 phase 1 目录迁移已完成：
+- 前端真实工程根目录：frontend/
+- 后端真实工程根目录：backend/
+- FastAPI 入口：backend/src/zhishu/api/main.py
+- 根目录 package.json 和 scripts 只是轻代理
 
-当前真实前端状态：
-- 默认先进入无资料直聊
-- 创建 space 后在聊天输入栏左侧上传 PDF
-- 资料库单独页面查看 source 状态和 retrieval preview
-- grounded chat citations 默认折叠
-- citation 不再跳转资料页
-- citation 会随 session restore 一起恢复
-
-当前已完成：
-- 单 session chat 的结构化 summary、bounded history、追问检索和 citation 选择工程化加固
-- chat-side citations payload 持久化
-- media asset serving
-- 前端 chat/library 基本演示闭环
-
-当前真实 baseline：
-- `.artifacts/runs/20260503-144841-chat-session-engineered2-20260503`
-
-下一轮先做后端：
-- 解决“知识库里有什么内容”回答不全
-- 设计 `list_space_sources` / `describe_space_catalog` 之类的 source-level tool
-- 跑真实多 source / 多 session baseline
-
-不要重新做 parser/RAG schema/report；chat 后续再把规则式 SessionSummary 升级为 LLM 结构化总结，并参考 ../nanobot 的 session compaction/topic memory 实现。
+下一轮不要重新碰 UI 细节。优先：
+1. 评估是否提交当前 phase 1 worktree
+2. 做 phase 2 的 tests/evaluation/scripts 目录清洗设计
+3. 或回到后端 source-level catalog / corpus overview 能力
 ```

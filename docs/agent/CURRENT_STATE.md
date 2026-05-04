@@ -17,6 +17,14 @@
 - Milvus entity/schema 包含 `kb_id / space_id`；`topic_id` 只保留为兼容字段。
 - `preview_space_retrieval()` 先解析 space 下可用 `kb_ids`，再逐 kb 检索并合并结果。
 
+## 当前代码布局
+
+- 仓库 phase 1 已收口为 `frontend/ + backend/` 双根目录。
+- 前端真实工程根目录是 `frontend/`。
+- 后端真实工程根目录是 `backend/`，Python 包位于 `backend/src/zhishu/`。
+- FastAPI 唯一真实入口是 `backend/src/zhishu/api/main.py`。
+- 根目录 `package.json` 和 `scripts/dev_api.py` 只保留轻代理职责。
+
 ## 当前 Baseline
 
 真实 PDF ingest artifact：
@@ -48,7 +56,9 @@
 
 当前前端代码状态：
 
-- `apps/web` 已重构为 `Chat-first` 工作台：默认先进入大聊天界面，而不是“先导入资料”的 demo 骨架。
+- `frontend` 已重构为 `Chat-first` 工作台：默认先进入大聊天界面，而不是“先导入资料”的 demo 骨架。
+- 前端主调用契约已开始收口到 `workspace` BFF；workspace overview、chat stream、session detail、retrieve preview、upload-pdf、source chunks、assets 都已有 `/api/workspaces/...` 路由承接。
+- `App.tsx` 已从大而全页面组件收缩为薄编排层；主状态与聊天流式逻辑分别下沉到 `useWorkspaceState()` 和 `useWorkspaceChat()`。
 - 默认支持无 `space` 的 direct chat，前端走新 `POST /api/chat/stream`。
 - 选中 `space` 后，聊天输入栏左侧可直接上传 PDF；前端只暴露 PDF 入口，默认带出文件名标题并走 `paper` parser。
 - `资料库` 已独立成单独页面，用于查看当前 source 列表和 `Retrieval Preview`。
@@ -78,7 +88,7 @@
 Focused tests:
 
 ```bash
-source /home/wdx/miniconda3/etc/profile.d/conda.sh && conda activate zhishu && PYTHONPATH=src:. pytest tests/test_retrieval_preview.py tests/test_space_chat_api.py tests/test_controlled_agent_loop.py tests/test_sources_api.py tests/test_file_store_space_kb.py tests/test_backend_cleanup.py tests/test_indexing.py tests/test_milvus_adapter.py tests/test_session_summary.py -q
+source /home/wdx/miniconda3/etc/profile.d/conda.sh && conda activate zhishu && PYTHONPATH=backend/src:. pytest tests/test_retrieval_preview.py tests/test_space_chat_api.py tests/test_controlled_agent_loop.py tests/test_sources_api.py tests/test_file_store_space_kb.py tests/test_backend_cleanup.py tests/test_indexing.py tests/test_milvus_adapter.py tests/test_session_summary.py -q
 ```
 
 结果：
@@ -90,7 +100,7 @@ source /home/wdx/miniconda3/etc/profile.d/conda.sh && conda activate zhishu && P
 Milvus retrieval:
 
 ```bash
-source /home/wdx/miniconda3/etc/profile.d/conda.sh && conda activate zhishu && PYTHONPATH=src:. python evaluation/retrieve.py --manifest .artifacts/runs/20260503-025046-schema-mineru-paper-20260503/manifest.json --mode milvus --name schema-kb-public-milvus-retrieve-20260503 --query "What problem does DFlash solve?" --query "How does DFlash use diffusion models for drafting?" --query "How much speedup does DFlash achieve compared with EAGLE-3?"
+source /home/wdx/miniconda3/etc/profile.d/conda.sh && conda activate zhishu && PYTHONPATH=backend/src:. python evaluation/retrieve.py --manifest .artifacts/runs/20260503-025046-schema-mineru-paper-20260503/manifest.json --mode milvus --name schema-kb-public-milvus-retrieve-20260503 --query "What problem does DFlash solve?" --query "How does DFlash use diffusion models for drafting?" --query "How much speedup does DFlash achieve compared with EAGLE-3?"
 ```
 
 结果：
@@ -104,7 +114,7 @@ public query JSON contains_topic_id=False
 Chat session:
 
 ```bash
-source /home/wdx/miniconda3/etc/profile.d/conda.sh && conda activate zhishu && PYTHONPATH=src:. python evaluation/chat.py --manifest .artifacts/runs/20260503-025046-schema-mineru-paper-20260503/manifest.json --mode milvus --llm openai --session-id eval_chat_session_engineered2_20260503 --name chat-session-engineered2-20260503 --query "What problem does DFlash solve?" --query "How does it use diffusion models for drafting?" --query "That method you just described: what speedup does it report compared with EAGLE-3?"
+source /home/wdx/miniconda3/etc/profile.d/conda.sh && conda activate zhishu && PYTHONPATH=backend/src:. python evaluation/chat.py --manifest .artifacts/runs/20260503-025046-schema-mineru-paper-20260503/manifest.json --mode milvus --llm openai --session-id eval_chat_session_engineered2_20260503 --name chat-session-engineered2-20260503 --query "What problem does DFlash solve?" --query "How does it use diffusion models for drafting?" --query "That method you just described: what speedup does it report compared with EAGLE-3?"
 ```
 
 结果：
@@ -145,6 +155,7 @@ results:
 - 没有做多 kb / 多 source 的真实 Milvus baseline。
 - 还没有做浏览器点击级别的手动 UI smoke。
 - 本轮没有固定新的真实前端 baseline artifact；当前只完成了代码重构、README 更新、前端 build 和 targeted regression，没有新增人工点击验证证据。
+- 当前环境下，部分 `pytest + TestClient` 的 API 用例可能卡住；本轮 workspace BFF 主要用前端 build、前端 targeted tests 和 route-load 作为 fresh 证据。
 - grounded chat citations 目前复用了资料页的 media asset 能力，但还没有进一步做“聊天区内局部展开大图 / lightbox / 多图轮播”。
 - 针对“知识库里有什么内容”这一类 corpus-level 问题，后端还没有 source-level catalog / overview tool，当前回答可能不完整。
 

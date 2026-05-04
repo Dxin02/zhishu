@@ -6,15 +6,15 @@ from zhishu.infrastructure.storage.file_store import FileStore
 def test_obsolete_topic_memory_report_modules_are_removed() -> None:
     repo_root = Path(__file__).resolve().parents[1]
 
-    assert not (repo_root / "src/zhishu/api/routes/topics.py").exists()
-    assert not (repo_root / "src/zhishu/api/routes/topic_services.py").exists()
-    assert not (repo_root / "src/zhishu/application/chat/topic_chat.py").exists()
-    assert not (repo_root / "src/zhishu/application/memory/topic_memory.py").exists()
-    assert not (repo_root / "src/zhishu/application/reports/reporting.py").exists()
-    assert not (repo_root / "src/zhishu/domain/topics.py").exists()
-    assert not (repo_root / "src/zhishu/domain/memory.py").exists()
-    assert not (repo_root / "src/zhishu/domain/reports.py").exists()
-    assert not (repo_root / "src/zhishu/infrastructure/ragflow").exists()
+    assert not (repo_root / "backend/src/zhishu/api/routes/topics.py").exists()
+    assert not (repo_root / "backend/src/zhishu/api/routes/topic_services.py").exists()
+    assert not (repo_root / "backend/src/zhishu/application/chat/topic_chat.py").exists()
+    assert not (repo_root / "backend/src/zhishu/application/memory/topic_memory.py").exists()
+    assert not (repo_root / "backend/src/zhishu/application/reports/reporting.py").exists()
+    assert not (repo_root / "backend/src/zhishu/domain/topics.py").exists()
+    assert not (repo_root / "backend/src/zhishu/domain/memory.py").exists()
+    assert not (repo_root / "backend/src/zhishu/domain/reports.py").exists()
+    assert not (repo_root / "backend/src/zhishu/infrastructure/ragflow").exists()
     assert not (repo_root / "scripts/ragflow_deepdoc_worker.py").exists()
 
 
@@ -57,9 +57,9 @@ def test_evaluation_scripts_follow_space_kb_and_artifact_conventions() -> None:
 def test_web_app_no_longer_calls_topic_memory_or_report_endpoints() -> None:
     repo_root = Path(__file__).resolve().parents[1]
 
-    client_text = (repo_root / "apps/web/src/api/client.ts").read_text(encoding="utf-8")
-    types_text = (repo_root / "apps/web/src/api/types.ts").read_text(encoding="utf-8")
-    app_text = (repo_root / "apps/web/src/App.tsx").read_text(encoding="utf-8")
+    client_text = (repo_root / "frontend/src/api/client.ts").read_text(encoding="utf-8")
+    types_text = (repo_root / "frontend/src/api/types.ts").read_text(encoding="utf-8")
+    app_text = (repo_root / "frontend/src/App.tsx").read_text(encoding="utf-8")
 
     assert "/topics/" not in client_text
     assert "listTopics" not in client_text
@@ -75,9 +75,12 @@ def test_web_app_no_longer_calls_topic_memory_or_report_endpoints() -> None:
 def test_web_app_uses_chat_first_shell_and_library_view() -> None:
     repo_root = Path(__file__).resolve().parents[1]
 
-    client_text = (repo_root / "apps/web/src/api/client.ts").read_text(encoding="utf-8")
-    types_text = (repo_root / "apps/web/src/api/types.ts").read_text(encoding="utf-8")
-    app_text = (repo_root / "apps/web/src/App.tsx").read_text(encoding="utf-8")
+    client_text = (repo_root / "frontend/src/api/client.ts").read_text(encoding="utf-8")
+    types_text = (repo_root / "frontend/src/api/types.ts").read_text(encoding="utf-8")
+    app_text = (repo_root / "frontend/src/App.tsx").read_text(encoding="utf-8")
+    sidebar_text = (repo_root / "frontend/src/workspace/WorkspaceSidebar.tsx").read_text(encoding="utf-8")
+    chat_pane_text = (repo_root / "frontend/src/workspace/WorkspaceChatPane.tsx").read_text(encoding="utf-8")
+    library_pane_text = (repo_root / "frontend/src/workspace/WorkspaceLibraryPane.tsx").read_text(encoding="utf-8")
 
     assert "listChatSessions(" in client_text
     assert "getChatSession(" in client_text
@@ -88,7 +91,7 @@ def test_web_app_uses_chat_first_shell_and_library_view() -> None:
     assert "ChatStreamMeta" in types_text
     assert "runRetrievePreview" in app_text
     assert "deleteSource(" not in app_text
-    assert "无资料对话" in app_text
+    assert "无资料对话" in sidebar_text
     assert "导入并创建索引" in app_text
-    assert "Retrieval Preview" in app_text
+    assert "运行检索预览" in library_pane_text
     assert 'Session {sessionId || "pending"}' not in app_text

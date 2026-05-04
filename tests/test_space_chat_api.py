@@ -5,7 +5,7 @@ from unittest.mock import AsyncMock, MagicMock
 from fastapi.responses import StreamingResponse
 from fastapi.testclient import TestClient
 
-from apps.api.main import create_app
+from zhishu.api.main import create_app
 from zhishu.api.dependencies import get_agent_loop, get_file_store
 from zhishu.api.routes.chat import _stream_answer, direct_chat, direct_chat_stream
 from zhishu.api.schemas import DirectChatRequest
@@ -232,3 +232,41 @@ def test_chat_in_space_persists_citations_for_session_restore(tmp_path) -> None:
     assistant = messages[-1]
     assert assistant.role == "assistant"
     assert json.loads(assistant.metadata["citations"])[0]["chunk_id"] == "chunk_001"
+
+
+def test_delete_workspace_chat_session_route(tmp_path) -> None:
+    client, store, space, kb, agent_loop = _build_space_chat_client(tmp_path)
+
+    result = asyncio.run(
+        chat_in_space(
+            store=store,
+            space_id=space.space_id,
+            query="attention",
+            agent_loop=agent_loop,
+            kb_ids=[kb.kb_id],
+            session_id="session_delete",
+        )
+    )
+    assert result["session_id"] == "session_delete"
+    assert store.get_space_chat_session(space.space_id, "session_delete") is not None
+
+    response = client.delete(f"/api/workspaces/{space.space_id}/chat/sessions/session_delete")
+
+    assert response.status_code == 204
+    assert store.get_space_chat_session(space.space_id, "session_delete") is None
+
+
+def test_workspace_chat_stream_returns_content_and_done_events(tmp_path) -> None:
+    client, _store, space, _kb, _agent_loop = _build_space_chat_client(tmp_path)
+
+    with client.stream(
+        "POST",
+        f"/api/workspaces/{space.space_id}/chat/stream",
+        json={"query": "attention"},
+    ) as response:
+        assert response.status_code == 200
+        body = "\n".join(response.iter_lines())
+
+    assert 'data: {"type":"content","content":"A"}' in body
+    assert 'data: {"type":"meta"' in body
+    assert 'data: {"type":"done"}' in body

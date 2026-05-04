@@ -3,12 +3,9 @@
   "private": true,
   "type": "module",
   "scripts": {
-    "api:dev": "PYTHONPATH=src:. python scripts/dev_api.py",
+    "api:dev": "PYTHONPATH=backend/src:. python scripts/dev_api.py",
     "web:dev": "node scripts/dev_web.mjs",
-    "web:build": "npm --workspace apps/web run build",
-    "web:test": "npm --workspace apps/web run test -- --run"
-  },
-  "workspaces": [
-    "apps/web"
-  ]
+    "web:build": "npm --prefix frontend run build",
+    "web:test": "npm --prefix frontend run test -- --run"
+  }
 }

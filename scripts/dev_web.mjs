@@ -121,7 +121,7 @@ async function stopRepoViteListeners() {
 
 await stopRepoViteListeners();
 
-execFileSync("npm", ["--workspace", "apps/web", "run", "dev"], {
-  cwd: repoRoot,
+execFileSync("npm", ["run", "dev"], {
+  cwd: path.join(repoRoot, "frontend"),
   stdio: "inherit",
 });

@@ -3,15 +3,15 @@
 ## 当前真实结构
 
 ```text
-apps/api/main.py                  FastAPI 入口
-apps/web/                         Vite + React 前端
-src/zhishu/api/                   routes / schemas / dependencies
-src/zhishu/domain/                dataclass models
-src/zhishu/application/ingestion/ import / normalize / chunk
-src/zhishu/application/retrieval/ indexing / retrieve-preview / rerank
-src/zhishu/application/chat/      space chat session
-src/zhishu/application/agent/     controlled agent loop + tools
-src/zhishu/infrastructure/        FileStore / MinerU / Milvus / LLM / embeddings
+backend/src/zhishu/api/main.py                  FastAPI 入口
+frontend/                         Vite + React 前端
+backend/src/zhishu/api/                   routes / schemas / dependencies
+backend/src/zhishu/domain/                dataclass models
+backend/src/zhishu/application/ingestion/ import / normalize / chunk
+backend/src/zhishu/application/retrieval/ indexing / retrieve-preview / rerank
+backend/src/zhishu/application/chat/      space chat session
+backend/src/zhishu/application/agent/     controlled agent loop + tools
+backend/src/zhishu/infrastructure/        FileStore / MinerU / Milvus / LLM / embeddings
 evaluation/                       真实资料验收脚本
 tests/                            focused pytest
 ```

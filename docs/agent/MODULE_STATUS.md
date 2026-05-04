@@ -59,11 +59,11 @@
 
 关键文件：
 
-- `src/zhishu/api/routes/chat.py`
-- `src/zhishu/application/chat/space_chat.py`
-- `src/zhishu/application/agent/orchestrator.py`
-- `src/zhishu/application/agent/tools.py`
-- `src/zhishu/infrastructure/storage/file_store.py`
+- `backend/src/zhishu/api/routes/chat.py`
+- `backend/src/zhishu/application/chat/space_chat.py`
+- `backend/src/zhishu/application/agent/orchestrator.py`
+- `backend/src/zhishu/application/agent/tools.py`
+- `backend/src/zhishu/infrastructure/storage/file_store.py`
 - `evaluation/chat.py`
 
 关键点：
@@ -101,12 +101,16 @@
 
 ## frontend
 
-状态：已切到 `Chat-first` 交互，build 已通过；真实浏览器 smoke 仍未完成。
+状态：已切到 `Chat-first` 交互，且前端主编排已拆出 `workspace` BFF + hooks；build 已通过，真实浏览器 smoke 仍未完成。
 
 关键点：
 
+- 仓库 phase 1 目录已收口为 `frontend/ + backend/`；前端真实工程根目录现为 `frontend/`。
+
 - 默认首页已改为大聊天界面，支持无 `space` 的 direct chat。
 - 后端已新增 `POST /api/chat/stream`，前端 direct chat 和 grounded chat 都改为流式渲染。
+- 前端主入口 `App.tsx` 已收口，新的主要边界是 `WorkspaceSidebar / WorkspaceHeader / WorkspaceChatPane / WorkspaceLibraryPane` 和 `useWorkspaceState / useWorkspaceChat`。
+- `workspace` API 现已覆盖前端主流程：workspace overview、workspace chat stream、workspace session detail、workspace retrieve preview、workspace upload-pdf、workspace source chunks、workspace assets。
 - `space` 模式下，PDF 上传入口移动到聊天输入栏左侧；只暴露 PDF 路径，默认文件名带出标题并走 `paper` parser。
 - `资料库` 重新成为独立页面，包含 source 列表和 `Retrieval Preview`。
 - session 仍支持历史恢复和显式“新会话”，浏览器状态继续按 `space_id` 隔离存储。
@@ -122,6 +126,7 @@
 
 - 还没有做浏览器点击级别的手动 smoke。
 - direct chat 是新的轻量入口，还没有做真实人工体验验证。
+- 当前环境下，某些 `pytest + TestClient` 验证可能卡住；做 workspace API 结构重构时，需要优先采用 build、focused tests、route-load 或更轻量脚本补 fresh 证据。
 - markdown 渲染目前是自定义轻量实现，不是完整 CommonMark；若后续出现表格、引用块、标题层级等需求，需要单独扩展或替换。
 - grounded chat citations 已有基础 media 预览；若要进一步向 RAGFlow 靠近，下一步更像是做更强的大图查看和布局细节，而不是重新补 asset 能力。
 
@@ -130,7 +135,7 @@
 当前推荐 focused baseline：
 
 ```bash
-source /home/wdx/miniconda3/etc/profile.d/conda.sh && conda activate zhishu && PYTHONPATH=src:. pytest tests/test_retrieval_preview.py tests/test_space_chat_api.py tests/test_controlled_agent_loop.py tests/test_sources_api.py tests/test_file_store_space_kb.py tests/test_backend_cleanup.py tests/test_indexing.py tests/test_milvus_adapter.py -q
+source /home/wdx/miniconda3/etc/profile.d/conda.sh && conda activate zhishu && PYTHONPATH=backend/src:. pytest tests/test_retrieval_preview.py tests/test_space_chat_api.py tests/test_controlled_agent_loop.py tests/test_sources_api.py tests/test_file_store_space_kb.py tests/test_backend_cleanup.py tests/test_indexing.py tests/test_milvus_adapter.py -q
 ```
 
 最新结果：

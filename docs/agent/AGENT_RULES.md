@@ -25,7 +25,7 @@
 ## 环境规则
 
 - 工作环境是 conda 下的 `zhishu`。
-- 本地执行 Python/pytest 统一带 `PYTHONPATH=src:.`。
+- 本地执行 Python/pytest 统一带 `PYTHONPATH=backend/src:.`。
 - 遇到环境、模型、parser、后端选择问题，必须先询问用户。
 - 不允许因为方便静默降级到较弱方案。
 

@@ -1,5 +1,27 @@
 # Task Backlog
 
+## Done: phase 1 repo layout split
+
+本轮已完成：
+
+- 真实前端工程从旧 `apps/web` 收口到 `frontend/`。
+- 真实后端包从旧 `src/zhishu` 收口到 `backend/src/zhishu/`。
+- FastAPI 唯一入口并回 `backend/src/zhishu/api/main.py`。
+- 根目录 `package.json`、`scripts/dev_api.py`、`scripts/dev_web.mjs` 改为轻代理。
+- 根目录 `pyproject.toml` 收口为仓库工具配置层，后端打包配置落到 `backend/pyproject.toml`。
+- 删除旧 `apps/` 与旧 `src/` 根目录，避免用户再看到误导性后端壳目录。
+
+验证：
+
+- `npm --prefix frontend run build` -> passed
+- `PYTHONPATH=backend/src:. pytest tests/test_api_launcher.py tests/test_sources_api.py::test_delete_source_and_space_routes tests/test_space_chat_api.py::test_delete_workspace_chat_session_route tests/test_milvus_adapter.py::test_milvus_adapter_delete_source_accepts_list_result tests/test_backend_cleanup.py -q` -> `15 passed in 0.93s`
+- `PYTHONPATH=backend/src:. python - <<'PY' ... from zhishu.api.main import create_app ...` -> route count `38`
+
+仍未完成：
+
+- phase 2 的 `tests/ / evaluation/ / scripts/` 配套目录继续清洗
+- 浏览器点击级别 smoke
+
 ## Done: RAG / Milvus / storage schema baseline
 
 本轮已完成：
@@ -44,7 +66,7 @@
 
 本轮已完成：
 
-- `apps/web` 左侧栏收敛为 `Spaces + Sessions`
+- `frontend` 左侧栏收敛为 `Spaces + Sessions`
 - 主区只保留 `资料导入 / 资料列表 / Grounded Chat`
 - 去掉前端 `Retrieval Preview` 面板
 - 去掉前端 `Delete Source` 入口
@@ -64,7 +86,7 @@
 
 本轮已完成：
 
-- 安装前端依赖并跑通 `npm --workspace apps/web run build`
+- 安装前端依赖并跑通 `npm --prefix frontend run build`
 - 启动本地 MinerU service (`127.0.0.1:8001`)
 - 启动 Zhishu API (`127.0.0.1:8000`)
 - 启动前端 dev server (`127.0.0.1:5173`)
@@ -74,7 +96,7 @@
 验证：
 
 - `pytest tests/test_sources_api.py tests/test_backend_cleanup.py -q` -> `8 passed in 0.74s`
-- `npm --workspace apps/web run build` -> passed
+- `npm --prefix frontend run build` -> passed
 - live smoke:
   - upload-pdf -> `201`
   - source status -> `ready`
@@ -89,7 +111,7 @@
 
 本轮已完成：
 
-- `apps/web` 从“Create Space / 导入资料 / 资料列表 / Sessions / Grounded Chat` 的 demo 结构，重构为默认大聊天界面。
+- `frontend` 从“Create Space / 导入资料 / 资料列表 / Sessions / Grounded Chat` 的 demo 结构，重构为默认大聊天界面。
 - 默认支持无 `space` 的 direct chat。
 - 后端新增 `POST /api/chat/stream` 和 `POST /api/spaces/{space_id}/chat/stream`，前端统一改为流式渲染。
 - PDF 上传入口移动到聊天输入栏左侧，只保留 PDF 路径；自动从文件名带出标题，默认走 `paper` parser。
@@ -99,8 +121,8 @@
 验证：
 
 - targeted pytest: `tests/test_space_chat_api.py::test_direct_chat_returns_answer_without_space tests/test_space_chat_api.py::test_direct_chat_stream_returns_sse_events`
-- `npm --workspace apps/web run test -- --run src/api/client.test.ts`
-- `npm --workspace apps/web run build`
+- `npm --prefix frontend run test -- --run src/api/client.test.ts`
+- `npm --prefix frontend run build`
 
 残余风险：
 
@@ -227,6 +249,26 @@
 
 - 聊天区还没有做 lightbox / 更大图查看。
 - 还没有做真实浏览器 smoke 来确认聊天区内依据展开的最终观感。
+
+## Done: workspace BFF and App split
+
+本轮已完成：
+
+- 后端新增 `/api/workspaces/...` 路由组，覆盖 workspace overview、chat stream、session detail、retrieve preview、upload-pdf、source chunks、assets。
+- 前端 API client 已改走 `workspace` 主契约，主流程不再显式依赖 `default_kb` 或旧 source 路径拼接。
+- `App.tsx` 已收口为薄编排层，状态与聊天流式逻辑拆到 `useWorkspaceState / useWorkspaceChat`。
+- 页面组件已拆为 `WorkspaceSidebar / WorkspaceHeader / WorkspaceChatPane / WorkspaceLibraryPane`。
+
+验证：
+
+- `npm --prefix frontend run build` -> passed
+- `npm --prefix frontend run test -- --run src/api/client.test.ts src/chat/renderMessage.test.ts` -> `15 passed`
+- workspace route-load -> `total=8`
+
+残余风险：
+
+- 当前环境下，某些 `pytest + TestClient` 在 workspace API 场景仍可能卡住，本轮没有把这组回归全部 fresh 跑通。
+- 主产品下一步仍应回到后端 `space` 级资料概览能力，而不是继续做前端结构拆分。
 
 ## Next: 后端补齐知识库概览能力
 

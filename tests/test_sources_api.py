@@ -3,7 +3,7 @@ import asyncio
 from fastapi.responses import FileResponse
 from fastapi.testclient import TestClient
 
-from apps.api.main import create_app
+from zhishu.api.main import create_app
 from zhishu.api.dependencies import (
     get_embedding_provider,
     get_file_store,
@@ -23,8 +23,15 @@ class _FakeEmbeddingProvider:
 
 
 class _FakeVectorStore:
+    def __init__(self) -> None:
+        self.deleted_sources: list[tuple[str, str]] = []
+
     def upsert_chunks(self, *, kb_id: str, entities: list[dict]) -> dict:
         return {"collection_name": f"zhishu_{kb_id}", "entity_count": len(entities)}
+
+    def delete_source(self, *, kb_id: str, source_id: str) -> dict:
+        self.deleted_sources.append((kb_id, source_id))
+        return {"collection_name": f"zhishu_{kb_id}", "deleted_count": 1}
 
 
 def _fake_pdf_parser(_path) -> dict:
@@ -197,3 +204,78 @@ def test_upload_pdf_persists_assets_and_serves_them(tmp_path) -> None:
 
     assert isinstance(response, FileResponse)
     assert response.path == asset_path
+
+
+def test_workspace_overview_and_upload_pdf_use_default_kb(tmp_path) -> None:
+    store = FileStore(tmp_path)
+    space = store.create_space(name="Workspace", description="demo")
+    kb = store.create_default_kb(space_id=space.space_id)
+    app = create_app()
+    app.dependency_overrides[get_file_store] = lambda: store
+    app.dependency_overrides[get_pdf_parser] = lambda: _fake_pdf_parser
+    app.dependency_overrides[get_embedding_provider] = lambda: _FakeEmbeddingProvider()
+    app.dependency_overrides[get_vector_store] = lambda: _FakeVectorStore()
+    client = TestClient(app)
+
+    overview = client.get(f"/api/workspaces/{space.space_id}")
+    assert overview.status_code == 200
+    overview_payload = overview.json()
+    assert overview_payload["space"]["space_id"] == space.space_id
+    assert overview_payload["space"]["default_kb"]["kb_id"] == kb.kb_id
+    assert overview_payload["sources"] == []
+    assert overview_payload["sessions"] == []
+
+    upload = client.post(
+        f"/api/workspaces/{space.space_id}/sources/upload-pdf",
+        data={"title": "Demo PDF", "parser_id": "paper"},
+        files={"file": ("demo.pdf", b"%PDF-1.4 fake", "application/pdf")},
+    )
+    assert upload.status_code == 201
+    upload_payload = upload.json()
+    assert upload_payload["space"]["space_id"] == space.space_id
+    assert len(upload_payload["sources"]) == 1
+    assert upload_payload["sources"][0]["kb_id"] == kb.kb_id
+
+
+def test_delete_source_and_space_routes(tmp_path) -> None:
+    store = FileStore(tmp_path)
+    space = store.create_space(name="Workspace", description="demo")
+    kb = store.create_default_kb(space_id=space.space_id)
+    vector_store = _FakeVectorStore()
+    app = create_app()
+    app.dependency_overrides[get_file_store] = lambda: store
+    app.dependency_overrides[get_embedding_provider] = lambda: _FakeEmbeddingProvider()
+    app.dependency_overrides[get_vector_store] = lambda: vector_store
+    client = TestClient(app)
+
+    created = client.post(
+        f"/api/kbs/{kb.kb_id}/sources/import",
+        json={
+            "source_type": "markdown",
+            "title": "Law Notes",
+            "content": "# Law Notes\n\n法律正文。",
+        },
+    )
+    assert created.status_code == 201
+    source_id = created.json()["source_id"]
+
+    deleted_source = client.delete(f"/api/workspaces/{space.space_id}/sources/{source_id}")
+    assert deleted_source.status_code == 204
+    assert store.get_source(source_id) is None
+    assert vector_store.deleted_sources == [(kb.kb_id, source_id)]
+
+    second = client.post(
+        f"/api/kbs/{kb.kb_id}/sources/import",
+        json={
+            "source_type": "markdown",
+            "title": "Case Notes",
+            "content": "# Case Notes\n\n案例正文。",
+        },
+    )
+    assert second.status_code == 201
+    second_source_id = second.json()["source_id"]
+
+    deleted_space = client.delete(f"/api/spaces/{space.space_id}")
+    assert deleted_space.status_code == 204
+    assert store.get_space(space.space_id) is None
+    assert vector_store.deleted_sources == [(kb.kb_id, source_id), (kb.kb_id, second_source_id)]
