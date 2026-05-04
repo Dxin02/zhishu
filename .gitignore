@@ -1,28 +1,25 @@
 # Local workbench and runtime state
 .artifacts/
-!.artifacts/README.md
 .worktrees/
-.codex
 .codex/
 .zhishu/
+.vscode/
 output/
-docs/*
-!docs/agent/
-!docs/agent/**
-tests/
-!tests/
-tests/*
-!tests/test_session_summary.py
+docs/
 testing/
+tests/
 evaluation/
+backend/tests/
+backend/evaluation/
 AGENTS.md
-scripts/evaluate_real_pdf_case.py
-scripts/run_real_pdf_ingest.py
-evaluation/**/outputs/
-evaluation/runs/
+frontend/src/**/*.test.ts
+frontend/src/**/*.test.tsx
+frontend/src/**/*.spec.ts
+frontend/src/**/*.spec.tsx
 
 # Root-level local asset aliases
 /*.pdf
+/*.png
 
 # Python
 __pycache__/
