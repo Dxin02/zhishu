@@ -45,6 +45,7 @@ class ControlledAgentLoop:
         self,
         *,
         content: str,
+        history: list[dict[str, str]] | None = None,
         session_key: str,
         channel: str,
         chat_id: str,
@@ -52,6 +53,7 @@ class ControlledAgentLoop:
         intent = self.intent_router.route(content)
         messages = self.context_builder.build_direct_messages(
             content=content,
+            history=history,
             intent=intent,
             tools=self.tool_registry.list_tools(),
         )

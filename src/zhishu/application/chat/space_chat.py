@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import json
 import uuid
 from dataclasses import asdict
 from typing import Any
@@ -128,6 +129,7 @@ async def chat_in_space(
             metadata={
                 "grounded": "true" if result.grounded else "false",
                 "citation_count": str(len(result.citations)),
+                "citations": json.dumps(result.citations, ensure_ascii=False),
                 "tool_trace_ids": ",".join(
                     str(trace["trace_id"]) for trace in result.tool_traces
                 ),

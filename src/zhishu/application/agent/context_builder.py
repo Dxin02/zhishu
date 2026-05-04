@@ -12,9 +12,17 @@ class ContextBuilder:
         self,
         *,
         content: str,
+        history: list[dict[str, str]] | None,
         intent: str,
         tools: list[str],
     ) -> list[dict[str, str]]:
+        history_rows = []
+        for item in history or []:
+            role = str(item.get("role") or "").strip()
+            message = str(item.get("content") or "").strip()
+            if role not in {"user", "assistant"} or not message:
+                continue
+            history_rows.append(f"{role}: {message}")
         return [
             {
                 "role": "system",
@@ -22,12 +30,22 @@ class ContextBuilder:
                     [
                         "你是知枢的受控 AgentLoop。",
                         "只处理知识问答、学习陪伴、记忆和报告相关任务。",
+                        "当前没有资料库约束时，按普通对话方式回答，但仍保持简洁、准确、可执行。",
                         f"intent: {intent}",
                         f"allowed_tools: {', '.join(tools)}",
                     ]
                 ),
             },
-            {"role": "user", "content": content},
+            {
+                "role": "user",
+                "content": "\n\n".join(
+                    [
+                        "recent_history:",
+                        "\n".join(history_rows[-8:]) if history_rows else "(none)",
+                        f"当前问题: {content}",
+                    ]
+                ),
+            },
         ]
 
     def build_space_chat_messages(

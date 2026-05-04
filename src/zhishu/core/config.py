@@ -22,6 +22,7 @@ class Settings(BaseSettings):
         "http://127.0.0.1:4173",
         "http://localhost:4173",
     ]
+    cors_origin_regex: str = r"^https?://(127\.0\.0\.1|localhost)(:\d+)?$"
     llm_provider: str = "openai"
     embedding_provider: str = "openai"
     embedding_model: str = "text-embedding-3-small"

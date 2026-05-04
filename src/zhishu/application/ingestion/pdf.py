@@ -104,6 +104,10 @@ def ingest_pdf_file(
     )
     store.save_source(source)
     store.write_document_artifacts(source_id=source_id, document=document)
+    store.save_source_assets(
+        source_id=source_id,
+        assets=dict(parsed.get("assets", {})),
+    )
     store.save_job(ingest_job)
 
     chunks = build_chunks(

@@ -100,6 +100,54 @@ def test_preview_space_retrieval_public_payload_uses_kb_and_space_ids(tmp_path) 
     assert payload["reranked_hits"][0]["space_id"] == space.space_id
 
 
+def test_preview_space_retrieval_keeps_table_chunks_in_results(tmp_path) -> None:
+    store = FileStore(tmp_path)
+    space = store.create_space(name="Lab")
+    kb = store.create_default_kb(space_id=space.space_id)
+    source = Source(
+        source_id="src_001",
+        kb_id=kb.kb_id,
+        space_id=space.space_id,
+        source_type=SourceType.PDF,
+        title="Results Table",
+        uri="file:///tmp/table.pdf",
+        status=SourceStatus.READY,
+    )
+    store.save_source(source)
+    store.save_chunks(
+        source.source_id,
+        [
+            Chunk(
+                chunk_id="chunk_table_001",
+                source_id=source.source_id,
+                kb_id=kb.kb_id,
+                space_id=space.space_id,
+                text="<table><tr><td>DFlash</td><td>2.4x</td></tr></table>",
+                title=source.title,
+                section_path=["Results"],
+                metadata={
+                    "source_type": "pdf",
+                    "doc_type": "table",
+                    "table_html": "<table><tr><td>DFlash</td><td>2.4x</td></tr></table>",
+                    "content_ltks": "dflash 2.4x result speedup",
+                },
+            )
+        ],
+    )
+
+    payload = preview_space_retrieval(
+        store=store,
+        space_id=space.space_id,
+        kb_ids=[kb.kb_id],
+        query="DFlash 2.4x",
+        retrieval_mode="lexical",
+    )
+
+    assert payload["reranked_hits"]
+    assert payload["reranked_hits"][0]["chunk_id"] == "chunk_table_001"
+    assert payload["reranked_hits"][0]["metadata"]["doc_type"] == "table"
+
+
 def test_chunk_to_milvus_entity_includes_kb_and_space_ids() -> None:
     chunk = Chunk(
         chunk_id="chunk_001",

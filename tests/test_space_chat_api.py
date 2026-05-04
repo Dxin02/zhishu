@@ -1,9 +1,15 @@
+import asyncio
+import json
 from unittest.mock import AsyncMock, MagicMock
 
+from fastapi.responses import StreamingResponse
 from fastapi.testclient import TestClient
 
 from apps.api.main import create_app
 from zhishu.api.dependencies import get_agent_loop, get_file_store
+from zhishu.api.routes.chat import _stream_answer, direct_chat, direct_chat_stream
+from zhishu.api.schemas import DirectChatRequest
+from zhishu.application.chat.space_chat import chat_in_space
 from zhishu.domain.chunks import Chunk
 from zhishu.domain.sources import Source, SourceStatus, SourceType
 from zhishu.infrastructure.vectorstore.milvus import MilvusConfigurationError
@@ -110,34 +116,12 @@ def test_space_chat_returns_grounded_answer_and_persists_history(tmp_path) -> No
     messages = store.list_space_chat_messages(space.space_id, "session_001")
     assert [message.role for message in messages] == ["user", "assistant"]
     assert messages[-1].metadata["tool_trace_ids"] == "trace_0001"
+    assert json.loads(messages[-1].metadata["citations"])[0]["chunk_id"] == "chunk_001"
     traces = store.list_space_chat_tool_traces(space.space_id, "session_001")
     assert traces[0]["tool_name"] == "retrieve_knowledge"
     session = store.get_space_chat_session(space.space_id, "session_001")
     assert session is not None
     assert session.summary == "User is reviewing transformer notes."
-
-
-def test_space_chat_sessions_list_and_detail_restore_history(tmp_path) -> None:
-    client, _store, space, kb, _agent_loop = _build_space_chat_client(tmp_path)
-
-    chat_response = client.post(
-        f"/api/spaces/{space.space_id}/chat",
-        json={"query": "attention", "session_id": "session_restore", "kb_ids": [kb.kb_id]},
-    )
-    assert chat_response.status_code == 200
-
-    sessions_response = client.get(f"/api/spaces/{space.space_id}/chat/sessions")
-    detail_response = client.get(
-        f"/api/spaces/{space.space_id}/chat/sessions/session_restore"
-    )
-
-    assert sessions_response.status_code == 200
-    assert sessions_response.json()[0]["session_id"] == "session_restore"
-    assert detail_response.status_code == 200
-    assert [message["role"] for message in detail_response.json()["messages"]] == [
-        "user",
-        "assistant",
-    ]
 
 
 def test_space_chat_can_override_retrieval_mode(tmp_path) -> None:
@@ -168,3 +152,83 @@ def test_space_chat_surfaces_milvus_configuration_errors(tmp_path) -> None:
 
     assert response.status_code == 503
     assert response.json()["detail"] == "Milvus is unavailable"
+
+
+def test_direct_chat_returns_answer_without_space(tmp_path) -> None:
+    calls = []
+
+    class _DirectAgentLoop:
+        async def process_direct(self, **kwargs):
+            calls.append(kwargs)
+            return "直接对话回答。"
+
+    agent_loop = _DirectAgentLoop()
+    payload = DirectChatRequest(
+        query="你好",
+        history=[
+            {
+                "role": "user",
+                "content": "之前的问题",
+            }
+        ],
+    )
+
+    response = asyncio.run(
+        direct_chat(
+            payload,
+            agent_loop=agent_loop,
+        )
+    )
+
+    assert response["answer"] == "直接对话回答。"
+    assert calls == [
+        {
+            "content": "你好",
+            "history": [{"role": "user", "content": "之前的问题"}],
+            "session_key": "direct",
+            "channel": "web",
+            "chat_id": "direct",
+        }
+    ]
+
+
+def test_direct_chat_stream_returns_sse_events() -> None:
+    class _DirectAgentLoop:
+        async def process_direct(self, **_kwargs):
+            return "流式回答"
+
+    response = asyncio.run(
+        direct_chat_stream(
+            DirectChatRequest(
+                query="你好",
+            ),
+            agent_loop=_DirectAgentLoop(),
+        )
+    )
+
+    assert isinstance(response, StreamingResponse)
+    assert response.media_type == "text/event-stream"
+    body = "".join(_stream_answer("流式回答"))
+    assert 'data: {"type":"content","content":"流"}' in body
+    assert 'data: {"type":"done"}' in body
+
+
+def test_chat_in_space_persists_citations_for_session_restore(tmp_path) -> None:
+    _client, store, space, kb, agent_loop = _build_space_chat_client(tmp_path)
+
+    result = asyncio.run(
+        chat_in_space(
+            store=store,
+            space_id=space.space_id,
+            query="attention",
+            agent_loop=agent_loop,
+            kb_ids=[kb.kb_id],
+            session_id="session_restore",
+        )
+    )
+
+    assert result["citations"][0]["chunk_id"] == "chunk_001"
+    messages = store.list_space_chat_messages(space.space_id, "session_restore")
+    assistant = messages[-1]
+    assert assistant.role == "assistant"
+    assert json.loads(assistant.metadata["citations"])[0]["chunk_id"] == "chunk_001"

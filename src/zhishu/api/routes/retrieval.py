@@ -23,17 +23,19 @@ async def retrieve_preview(
         try:
             embedding_provider = _resolve_dependency(request, get_embedding_provider)
             vector_store = _resolve_dependency(request, get_vector_store)
-            return preview_space_retrieval(
-                store=store,
-                space_id=space_id,
-                kb_ids=payload.kb_ids,
-                query=payload.query,
-                top_k=payload.top_k,
-                tags=payload.tags,
-                source_ids=payload.source_ids,
-                retrieval_mode="milvus",
-                embedding_provider=embedding_provider,
-                vector_store=vector_store,
+            return _public_preview_response(
+                preview_space_retrieval(
+                    store=store,
+                    space_id=space_id,
+                    kb_ids=payload.kb_ids,
+                    query=payload.query,
+                    top_k=payload.top_k,
+                    tags=payload.tags,
+                    source_ids=payload.source_ids,
+                    retrieval_mode="milvus",
+                    embedding_provider=embedding_provider,
+                    vector_store=vector_store,
+                )
             )
         except Exception as exc:
             if payload.retrieval_mode == "milvus":
@@ -41,28 +43,41 @@ async def retrieve_preview(
                     status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
                     detail=str(exc),
                 ) from exc
-            return preview_space_retrieval(
-                store=store,
-                space_id=space_id,
-                kb_ids=payload.kb_ids,
-                query=payload.query,
-                top_k=payload.top_k,
-                tags=payload.tags,
-                source_ids=payload.source_ids,
-                retrieval_mode="auto",
-                fallback_reason=str(exc),
+            return _public_preview_response(
+                preview_space_retrieval(
+                    store=store,
+                    space_id=space_id,
+                    kb_ids=payload.kb_ids,
+                    query=payload.query,
+                    top_k=payload.top_k,
+                    tags=payload.tags,
+                    source_ids=payload.source_ids,
+                    retrieval_mode="auto",
+                    fallback_reason=str(exc),
+                )
             )
 
-    return preview_space_retrieval(
-        store=store,
-        space_id=space_id,
-        kb_ids=payload.kb_ids,
-        query=payload.query,
-        top_k=payload.top_k,
-        tags=payload.tags,
-        source_ids=payload.source_ids,
-        retrieval_mode=payload.retrieval_mode,
+    return _public_preview_response(
+        preview_space_retrieval(
+            store=store,
+            space_id=space_id,
+            kb_ids=payload.kb_ids,
+            query=payload.query,
+            top_k=payload.top_k,
+            tags=payload.tags,
+            source_ids=payload.source_ids,
+            retrieval_mode=payload.retrieval_mode,
+        )
     )
+
+
+def _public_preview_response(payload: dict[str, Any]) -> dict[str, Any]:
+    hits = payload.get("reranked_hits") or payload.get("hybrid_hits") or []
+    return {
+        **payload,
+        "hits": hits,
+        "retrieval": payload.get("index", {}),
+    }
 
 
 def _resolve_dependency(request: Request, dependency):

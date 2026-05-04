@@ -38,9 +38,15 @@ def build_media_chunks(*, source: Source, blocks: list[DocumentBlock]) -> list[C
             "top_int": json.dumps([position[3] for position in positions], ensure_ascii=False),
             "layout_types": [str(block.metadata.get("layout_type", "") or block.block_type)],
             "media_block_type": block.block_type,
+            "asset_refs": list(block.asset_refs),
         }
         if block.block_type == "table":
-            metadata["table_html"] = str(block.metadata.get("table_html", "") or "")
+            metadata["table_html"] = str(
+                block.metadata.get("table_html")
+                or block.metadata.get("html")
+                or block.metadata.get("table_body")
+                or ""
+            )
             metadata["table_body"] = str(block.metadata.get("table_body", "") or "")
             metadata["table_caption"] = list(block.metadata.get("table_caption", []) or [])
             metadata["table_footnote"] = list(block.metadata.get("table_footnote", []) or [])

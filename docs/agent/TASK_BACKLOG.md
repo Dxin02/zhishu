@@ -40,24 +40,88 @@
 - summary 是规则式结构化抽取，不是真正的跨 session memory。
 - 多 kb / 多 source 的真实 chat baseline 还没有单独跑。
 
-## Next: 前后端最小演示闭环
+## Done: 前后端最小演示界面收敛
+
+本轮已完成：
+
+- `apps/web` 左侧栏收敛为 `Spaces + Sessions`
+- 主区只保留 `资料导入 / 资料列表 / Grounded Chat`
+- 去掉前端 `Retrieval Preview` 面板
+- 去掉前端 `Delete Source` 入口
+- 保留 session 恢复，并新增显式“新建会话”入口，便于测试多个 session 是否独立
+- session 本地状态按 `space_id` 隔离，不再复用一个全局 `zhishu-session`
+
+验证：
+
+- focused pytest: `5 passed in 0.02s`
+- 前端 build fresh 结果：失败，原因仍是 `tsc: not found`
+
+仍未完成：
+
+- 没有真实浏览器 smoke
+
+## Done: 本地 live demo 跑通
+
+本轮已完成：
+
+- 安装前端依赖并跑通 `npm --workspace apps/web run build`
+- 启动本地 MinerU service (`127.0.0.1:8001`)
+- 启动 Zhishu API (`127.0.0.1:8000`)
+- 启动前端 dev server (`127.0.0.1:5173`)
+- 后端新增最小 `upload-pdf` 入口，支持前端真实上传 PDF
+- 用 `testing/pdfs/2602.06036_paper.pdf` + `paper` parser 跑通上传、MinerU 解析、自动索引、grounded chat、session 恢复
+
+验证：
+
+- `pytest tests/test_sources_api.py tests/test_backend_cleanup.py -q` -> `8 passed in 0.74s`
+- `npm --workspace apps/web run build` -> passed
+- live smoke:
+  - upload-pdf -> `201`
+  - source status -> `ready`
+  - chunks -> `32`
+  - chat session list/detail -> ok
+
+残余问题：
+
+- 浏览器点击级别 UI smoke 还没做
+
+## Done: 前端改为 Chat-first 工作台
+
+本轮已完成：
+
+- `apps/web` 从“Create Space / 导入资料 / 资料列表 / Sessions / Grounded Chat` 的 demo 结构，重构为默认大聊天界面。
+- 默认支持无 `space` 的 direct chat。
+- 后端新增 `POST /api/chat/stream` 和 `POST /api/spaces/{space_id}/chat/stream`，前端统一改为流式渲染。
+- PDF 上传入口移动到聊天输入栏左侧，只保留 PDF 路径；自动从文件名带出标题，默认走 `paper` parser。
+- `资料库` 页面重新承载 source 列表和 `Retrieval Preview`，不再与聊天区混在一起。
+- README 已按真实仓库入口和新交互更新。
+
+验证：
+
+- targeted pytest: `tests/test_space_chat_api.py::test_direct_chat_returns_answer_without_space tests/test_space_chat_api.py::test_direct_chat_stream_returns_sse_events`
+- `npm --workspace apps/web run test -- --run src/api/client.test.ts`
+- `npm --workspace apps/web run build`
+
+残余风险：
+
+- 没有做真实浏览器 smoke。
+- 没有固定新的真实前端 artifact baseline。
+
+## Next: 浏览器点击级别 smoke
 
 背景：
 
-用户最新要求下一轮先做可演示的前后端基础闭环，并删减前端无用功能，不继续堆复杂功能。
+前端交互已经从旧 demo 骨架大改为 `Chat-first` 工作台，但还没有真实浏览器确认交互是否顺手。
 
 应该做：
 
-- 先读当前 API routes 和 `apps/web` 实际页面，确认哪些入口仍可用。
-- 保留最基础的 source/space/chat 展示闭环。
-- 删除或隐藏当前阶段没有真实后端支撑的前端功能入口。
-- 跑前端 build 或明确依赖缺失；如缺依赖，按项目规则先确认安装方式。
-- 用真实后端/API 做 smoke，不用 mock 代替演示验收。
+- 启动真实后端，用浏览器实际走一遍 `无资料直聊 -> 创建 Space -> 输入栏上传 PDF -> 资料库查看状态/检索预览 -> 回到聊天页 grounded chat`。
+- 验证多个 session 是否互不污染。
+- 确认 direct chat、space chat、资料库切换时不会让用户迷路。
 
 不做：
 
 - 不新增 report/memory/planner。
-- 不重设计 UI。
 - 不改 parser/RAG schema。
 
 ## Later: LLM session summary
@@ -115,14 +179,93 @@
 
 应该做：
 
-- 安装或确认前端依赖。
-- 跑 `npm --workspace apps/web run build`。
 - 修复 API 类型或调用不一致。
 
 不做：
 
 - 不重设计 UI。
 - 不做后端新功能。
+
+## Done: MinerU media asset serving
+
+本轮已完成：
+
+- MinerU parse payload 现在会显式返回 `assets`。
+- PDF ingest 会把 media assets 落盘到对应 `source/assets/` 目录。
+- API 新增 `GET /api/sources/{source_id}/assets/{asset_ref}`。
+- 资料页媒体块已改为真实图片预览，不再只显示 `asset_refs` 文字。
+
+验证：
+
+- focused pytest: `5 passed in 0.72s`
+- web tests: `12 passed`
+- web build: passed
+
+残余风险：
+
+- 目前只在资料页 chunk 预览侧使用 asset API。
+- grounded chat citations 还没有接图片/图表位图预览。
+
+## Done: chat-side media preview
+
+本轮已完成：
+
+- grounded chat citations 不再只显示“X 条依据”。
+- citation 现已按 `text/table/image` 分类型展开显示。
+- 图片依据会直接显示 thumbnail。
+- citation 所需 `metadata / text / page_no` 已在后端 payload 中保留。
+- assistant message 的 citations 已持久化到 message metadata，session restore 后仍可显示。
+- citations 默认折叠，且不再做跳转资料页联动。
+
+验证：
+
+- targeted pytest: `1 passed`
+- web tests: `12 passed`
+- web build: passed
+
+残余风险：
+
+- 聊天区还没有做 lightbox / 更大图查看。
+- 还没有做真实浏览器 smoke 来确认聊天区内依据展开的最终观感。
+
+## Next: 后端补齐知识库概览能力
+
+背景：
+
+- 用户已经明确指出，问“知识库里有什么内容”时，当前回答不全面。
+- 这是后端能力边界，不是前端展示问题。
+- 当前 agent 主路径基本只有 `retrieve_knowledge`，偏向 chunk retrieval QA，不适合做 source-level catalog / corpus overview。
+
+应该做：
+
+- 新增 `list_space_sources` / `describe_space_catalog` 一类 tool 或等价后端能力。
+- 输出至少要覆盖：
+  - 当前 `space` 下有哪些 source
+  - 每份 source 的标题、状态、来源类型
+  - 可选的 source-level 摘要或主要章节
+- 让 chat 在识别“资料库里有什么 / 这个空间有哪些资料 / 帮我概览一下知识库”这类问题时，优先走 catalog 能力，而不是只做 chunk retrieval。
+- 准备真实多 source 数据验证概览回答，而不是继续用单论文 baseline 推断。
+
+不做：
+
+- 不重做 parser / RAG schema / report。
+- 不把这个能力泛化成通用 planner 或多工具平台。
+
+## Next: 多 source / 多 session 后端 baseline
+
+背景：
+
+- 前端会话和 space 交互已经基本可演示。
+- 下一步真正的风险点在后端长期使用质量，而不是按钮布局。
+
+应该做：
+
+- 准备真实多 source `space` 数据。
+- 固定多个 session，验证 session 间 summary、history、source scope 不互相污染。
+- 重点验证以下问题：
+  - “知识库里有什么内容”
+  - “刚才另一个会话提到的论文这里有没有”
+  - “这个 space 里哪几篇资料讨论了同一个主题”
 
 ## Later: 当前主线 pytest allowlist
 

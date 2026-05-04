@@ -146,6 +146,46 @@ def test_chunk_round_trip_persists_kb_and_space_ids(tmp_path: Path) -> None:
     assert chunks[0].topic_id == "kb_ai"
 
 
+def test_source_asset_round_trip_under_source_dir(tmp_path: Path) -> None:
+    store = FileStore(tmp_path)
+    source = Source(
+        source_id="src_001",
+        kb_id="kb_ai",
+        space_id="space_lab",
+        source_type=SourceType.PDF,
+        title="Hybrid RAG",
+        uri="file:///tmp/hybrid-rag.pdf",
+    )
+    store.save_source(source)
+
+    store.save_source_assets(
+        source_id=source.source_id,
+        assets={
+            "fig-1.png": {
+                "content_type": "image/png",
+                "data_base64": "QUJD",
+            }
+        },
+    )
+
+    path = store.get_source_asset_path(source.source_id, "fig-1.png")
+
+    assert path is not None
+    assert path == (
+        tmp_path
+        / "data"
+        / "spaces"
+        / "space_lab"
+        / "kbs"
+        / "kb_ai"
+        / "sources"
+        / "src_001"
+        / "assets"
+        / "fig-1.png"
+    )
+    assert path.read_bytes() == b"ABC"
+
+
 def test_chunk_compat_reads_legacy_topic_only_payload(tmp_path: Path) -> None:
     store = FileStore(tmp_path)
     source_dir = store.source_dir(space_id="space_lab", kb_id="kb_ai", source_id="src_legacy")

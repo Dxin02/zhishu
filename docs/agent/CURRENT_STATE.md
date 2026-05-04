@@ -46,6 +46,25 @@
 - 第三轮追问 retrieval query 只带 `Previous user question`，避免噪声 summary 污染检索。
 - 第三轮命中 `chunk_src_67c889577f5b_015 / 5.1 Instruct Models`，答案中的 `2.4x / 2.2x` 可追溯到返回 citation snippet。
 
+当前前端代码状态：
+
+- `apps/web` 已重构为 `Chat-first` 工作台：默认先进入大聊天界面，而不是“先导入资料”的 demo 骨架。
+- 默认支持无 `space` 的 direct chat，前端走新 `POST /api/chat/stream`。
+- 选中 `space` 后，聊天输入栏左侧可直接上传 PDF；前端只暴露 PDF 入口，默认带出文件名标题并走 `paper` parser。
+- `资料库` 已独立成单独页面，用于查看当前 source 列表和 `Retrieval Preview`。
+- `Retrieval Preview` 不再只看文本块；`table/image` 类 media chunk 已可进入检索预览结果。
+- MinerU 本地 service 返回的 `images` 资产现已在 PDF ingest 时落盘到对应 `source/assets/` 目录，并可通过 API 按 `source_id + asset_ref` 访问。
+- `space` 内 grounded chat 现走 `POST /api/spaces/{space_id}/chat/stream`，会话恢复仍使用 `/spaces/{space_id}/chat/sessions` 和 detail 接口。
+- 会话状态仍按 `space_id` 隔离存放在浏览器 `localStorage`。
+- 消息区已接入轻量 markdown 渲染，支持段落、列表、行内代码、粗斜体和 fenced code block。
+- 聊天页样式已进一步压平：顶部从大卡片改为轻 topbar，左侧和资料列表降低卡片堆叠感，聊天气泡随内容宽度自然伸缩。
+- 资料页分块预览现会区分文本块、表格块、媒体块；表格优先使用 MinerU `table_html/table_body` 渲染，图片/图表块先显示结构化说明卡。
+- 资料页媒体块现已支持真实图片预览：前端通过 `/api/sources/{source_id}/assets/{asset_ref}` 拉取位图，而不是只展示 `asset_refs` 文字。
+- grounded chat 的 citations 现在也会按文本/表格/图片类型展开显示。
+- citations 默认折叠，不再一上来挤占聊天区。
+- citation 区域已从气泡式卡片收敛成更弱化的注释区，不再做“点击后跳转资料页”的联动。
+- assistant message 的 `citations` 已持久化到 message metadata；切页或恢复 session 后，依据不会丢失。
+
 保留的旧代表性 artifacts：
 
 - `.artifacts/runs/paper-pdf-mineru-hybrid-20260430c`
@@ -100,14 +119,38 @@ turn3 citations include chunk_src_67c889577f5b_015
 turn3 answer numbers appear in returned citation snippets
 ```
 
+Local live demo smoke:
+
+```text
+services:
+- MinerU local service: http://127.0.0.1:8001
+- Zhishu API: http://127.0.0.1:8000
+- Web dev server: http://127.0.0.1:5173
+
+real pdf:
+- testing/pdfs/2602.06036_paper.pdf
+- parser: paper
+
+results:
+- upload-pdf -> 201
+- source status -> ready
+- chunks -> 32
+- chat session list/detail -> ok
+- grounded chat with citations -> ok
+```
+
 ## 未验证
 
 - 没有跑全量 pytest。
 - 没有做多 kb / 多 source 的真实 Milvus baseline。
-- 前端 build 未验证；此前失败原因是 `node_modules` 缺失导致 `tsc` 不存在。
+- 还没有做浏览器点击级别的手动 UI smoke。
+- 本轮没有固定新的真实前端 baseline artifact；当前只完成了代码重构、README 更新、前端 build 和 targeted regression，没有新增人工点击验证证据。
+- grounded chat citations 目前复用了资料页的 media asset 能力，但还没有进一步做“聊天区内局部展开大图 / lightbox / 多图轮播”。
+- 针对“知识库里有什么内容”这一类 corpus-level 问题，后端还没有 source-level catalog / overview tool，当前回答可能不完整。
 
 ## 下一步优先级
 
-1. 按用户最新要求，下一轮先做前后端最小演示闭环：删减前端无用功能，只保留基础展示。
-2. 后续再把 chat session summary 从规则式过渡实现升级为 LLM 结构化总结，可参考 `../nanobot` 的 session compaction/topic memory。
-3. 后续再做真实 reranker/citation selection 和多 kb / 多 source chat baseline。
+1. 聚焦后端补齐 `space` 级资料概览能力，解决“知识库里有什么内容”这类问题不能只靠 chunk retrieval 回答的问题。
+2. 设计并实现 `list_space_sources` / `describe_space_catalog` 一类 source-level tool，并接入 chat 路由决策。
+3. 用真实多 source / 多 session 数据做后端 baseline，确认 session 隔离、source 区分和概览回答不会互相污染。
+4. 后续再把 chat session summary 从规则式过渡实现升级为 LLM 结构化总结，可参考 `../nanobot` 的 session compaction/topic memory。

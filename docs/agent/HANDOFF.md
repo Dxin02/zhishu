@@ -2,93 +2,96 @@
 
 ## 本轮目标
 
-把单个 chat session 做得更工程化、更稳：包括 session 消息管理、结构化 session summary、追问检索、citation 选择与可追溯性；不做跨 session memory、report、planner 或前端。
+整理并固定当前 `Chat-first` 前端/文档状态，作为进入后端阶段前的一版基线提交。
 
 ## 本轮修改
 
-- 新增结构化 `SessionSummary`，字段包含 `topic / user_goal / current_focus / known_facts / open_questions / active_entities / active_sources / last_discussed_sections`。
-- `chat_in_space()` 进入 agent 前会构造 `SessionContext`，使用有界 history 窗口，而不是把全量历史直接传给 agent。
-- `ControlledAgentLoop` 使用结构化 summary 更新 session 状态；资料型追问优先使用上一轮用户问题做 retrieval query 承接。
-- 如果追问已有上一轮用户问题，不再额外拼接 summary hint，避免噪声 summary 稀释当前检索关键词。
-- `ContextBuilder` 会把结构化 summary 渲染成面向模型的可读摘要，而不是直接塞 JSON。
-- citation 选择不再只是简单取前几条：
-  - 过滤 `Acknowledgements / References` 和安装/下载类噪声。
-  - 对当前 query 的关键词、数字/对比问题、`speedup / EAGLE` 等信号加权。
-  - citation snippet 使用完整 chunk text 的较长截断，确保答案里的数字能从返回 citations 复查。
-- `evaluation/chat.py` 每次真实验收写出 `session.json`，包含 session、messages、tool_traces。
-- FileStore 恢复 chat session 时保留 `summary_updated_at / last_user_message_at / last_assistant_message_at`。
+- 更新 `README.md`
+  - 补齐当前真实启动方式：`scripts/dev_api.py`、`npm run web:dev`
+  - 补齐固定端口与常见排障说明
+  - 记录当前真实交互路径：无资料直聊 -> 创建 space -> 输入栏上传 PDF -> 资料库查看 -> grounded chat
+- 更新 `docs/agent/CURRENT_STATE.md`
+  - 记录前端 `Chat-first` 工作台已基本可演示
+  - 修正文档中过时的 citation 描述：现在是默认折叠、弱化展示、随 session restore 持久化
+  - 把下一步优先级切到后端 `space` 级资料概览能力
+- 更新 `docs/agent/MODULE_STATUS.md`
+  - 明确前端当前状态和 citation 当前真实行为
+  - 明确后端当前缺的是 source-level catalog / corpus overview，而不是前端连通性
+- 更新 `docs/agent/TASK_BACKLOG.md`
+  - 新增后端主线 backlog：`list_space_sources / describe_space_catalog`
+  - 明确多 source / 多 session baseline 是接下来的后端重点
+- 更新 `docs/agent/HANDOFF.md`
+  - 收口为当前阶段基线和后端下一步建议
 
 ## 修改文件
 
-- `src/zhishu/application/chat/session_summary.py`
-- `src/zhishu/application/chat/space_chat.py`
-- `src/zhishu/application/agent/orchestrator.py`
-- `src/zhishu/application/agent/tools.py`
-- `src/zhishu/application/agent/context_builder.py`
-- `src/zhishu/infrastructure/storage/file_store.py`
-- `evaluation/chat.py`
-- `.gitignore`
-- `tests/test_session_summary.py`
-- `tests/test_controlled_agent_loop.py`
-- `tests/test_file_store_space_kb.py`
+- `README.md`
+- `docs/agent/CURRENT_STATE.md`
+- `docs/agent/MODULE_STATUS.md`
+- `docs/agent/TASK_BACKLOG.md`
+- `docs/agent/HANDOFF.md`
 
 ## 已验证
 
-主线 focused tests：
+后端 targeted pytest：
 
 ```bash
-source /home/wdx/miniconda3/etc/profile.d/conda.sh && conda activate zhishu && PYTHONPATH=src:. pytest tests/test_retrieval_preview.py tests/test_space_chat_api.py tests/test_controlled_agent_loop.py tests/test_sources_api.py tests/test_file_store_space_kb.py tests/test_backend_cleanup.py tests/test_indexing.py tests/test_milvus_adapter.py tests/test_session_summary.py -q
+source /home/wdx/miniconda3/etc/profile.d/conda.sh && conda activate zhishu && PYTHONPATH=src:. pytest tests/test_controlled_agent_loop.py::test_select_citations_preserves_media_metadata_for_chat_preview tests/test_space_chat_api.py::test_chat_in_space_persists_citations_for_session_restore -q
 ```
 
 结果：
 
 ```text
-52 passed in 1.01s
+2 passed
 ```
 
-真实 Milvus/OpenAI 多轮 chat：
+前端 build：
 
 ```bash
-source /home/wdx/miniconda3/etc/profile.d/conda.sh && conda activate zhishu && PYTHONPATH=src:. python evaluation/chat.py --manifest .artifacts/runs/20260503-025046-schema-mineru-paper-20260503/manifest.json --mode milvus --llm openai --session-id eval_chat_session_engineered2_20260503 --name chat-session-engineered2-20260503 --query "What problem does DFlash solve?" --query "How does it use diffusion models for drafting?" --query "That method you just described: what speedup does it report compared with EAGLE-3?"
+npm --workspace apps/web run build
 ```
 
 结果：
 
 ```text
-运行目录: .artifacts/runs/20260503-144841-chat-session-engineered2-20260503
-messages: 6
-tool_traces: 3
-summary_schema: zhishu.session_summary.v1
-summary_topic: DFlash
-turn3 retrieval query uses Previous user question only
-turn3 citations include chunk_src_67c889577f5b_015 / 5.1 Instruct Models
-answer 2.4x / 2.2x both appear in returned citation snippets
-grounded: True
+build passed
+```
+
+前端 targeted tests：
+
+```bash
+npm --workspace apps/web run test -- --run src/chat/renderMessage.test.ts src/api/client.test.ts
+```
+
+结果：
+
+```text
+tests passed
 ```
 
 ## 未验证
 
 - 未跑全量 pytest。
-- 未重新跑 parser/MinerU ingest。
-- 未跑多 kb / 多 source 的真实 Milvus chat baseline。
-- 前端 build 未验证。
+- 未跑真实浏览器点击级别 smoke。
+- 未做新的真实多 source / 多 session 后端 baseline。
 
 ## 未解决问题
 
-- `SessionSummary` 仍是规则式抽取和压缩，只能作为过渡实现；后续应参考 `../nanobot/nanobot/agent/memory.py` 的 LLM session compaction，以及 `../nanobot/nanobot/knowledge/topic_memory.py` 的 evidence -> structured JSON 模式，把 summary 更新改为 LLM 结构化总结。
-- citation rerank 是工程化启发式，只适合当前单文档过渡；业界常见做法是先 hybrid recall 取较大候选集，再用 cross-encoder reranker 或 LLM judge 做 query-document 成对排序，最后裁剪进入 prompt。`../nanobot/docs/zhishu-qa-handbook.md` 也记录了后续接 `bge-reranker-v2-m3` 的方向。
-- 当前真实 baseline 仍只覆盖单 kb / 单 source / DFlash 论文。
+- 当前后端对“知识库里有什么内容”这类 corpus-level 问题回答可能不完整。
+- 根因不是前端，而是 agent 主工具仍偏向 chunk retrieval，没有 source-level 目录概览能力。
+- 多 source / 多 session 长时使用还没有跑真实 baseline。
 
 ## 影响范围
 
-- 影响单 session chat 的 history 选择、summary 状态、retrieval query、prompt summary、citation selection、evaluation artifact。
-- 不影响 parser、chunk 生成、Milvus schema/indexing、frontend、report、跨 session memory。
+- 本轮主要影响文档、handoff 和阶段状态描述。
+- 不引入新的 parser/RAG schema/report/memory 设计。
 
 ## 下一步建议
 
-1. 下一轮按用户要求先做前后端最小演示：删减前端无用功能，只保留基础展示闭环。
-2. 再回到 chat：把 session summary 从规则式过渡实现升级为 LLM 结构化总结。
-3. 再做 citation/rerank：从启发式 citation rerank 升级为真实 reranker 或 LLM judge，并跑多 kb / 多 source baseline。
+1. 先做后端 `space` 级资料概览能力，不要继续优先打磨前端。
+2. 推荐新增 `list_space_sources` / `describe_space_catalog` 一类能力，并让 chat 对资料目录型问题优先走这条链路。
+3. 然后准备真实多 source / 多 session 数据，验证概览回答、session 隔离和 source 区分。
+4. 再往后再评估是否把规则式 `SessionSummary` 升级为 LLM 结构化总结。
 
 ## 给下一个 session 的启动提示词
 
@@ -102,8 +105,29 @@ grounded: True
 - docs/agent/TASK_BACKLOG.md
 - docs/agent/HANDOFF.md
 
-当前单 session chat 已完成结构化 summary、bounded history、追问检索和 citation 选择的工程化加固。最新真实 baseline：
-- .artifacts/runs/20260503-144841-chat-session-engineered2-20260503
+当前前端 `Chat-first` 工作台已基本成型，不要再优先做零碎 UI 修补。真实重点转到后端。
 
-下一轮按用户最新要求做前后端最小演示：删减前端无用功能，只保留基础展示闭环。不要重新做 parser/RAG schema/report；chat 后续要把规则式 SessionSummary 升级为 LLM 结构化总结，并参考 ../nanobot 的 session compaction/topic memory 实现。
+当前真实前端状态：
+- 默认先进入无资料直聊
+- 创建 space 后在聊天输入栏左侧上传 PDF
+- 资料库单独页面查看 source 状态和 retrieval preview
+- grounded chat citations 默认折叠
+- citation 不再跳转资料页
+- citation 会随 session restore 一起恢复
+
+当前已完成：
+- 单 session chat 的结构化 summary、bounded history、追问检索和 citation 选择工程化加固
+- chat-side citations payload 持久化
+- media asset serving
+- 前端 chat/library 基本演示闭环
+
+当前真实 baseline：
+- `.artifacts/runs/20260503-144841-chat-session-engineered2-20260503`
+
+下一轮先做后端：
+- 解决“知识库里有什么内容”回答不全
+- 设计 `list_space_sources` / `describe_space_catalog` 之类的 source-level tool
+- 跑真实多 source / 多 session baseline
+
+不要重新做 parser/RAG schema/report；chat 后续再把规则式 SessionSummary 升级为 LLM 结构化总结，并参考 ../nanobot 的 session compaction/topic memory 实现。
 ```

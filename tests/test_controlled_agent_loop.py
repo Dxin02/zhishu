@@ -612,3 +612,52 @@ def test_select_citations_skips_acknowledgements_and_references() -> None:
     selected = select_citations(preview, top_k=2)
 
     assert [item["chunk_id"] for item in selected] == ["chunk_abstract"]
+
+
+def test_select_citations_preserves_media_metadata_for_chat_preview() -> None:
+    from zhishu.application.agent.tools import select_citations
+
+    preview = {
+        "query_analysis": {
+            "rewritten_query": "show me the figure overview",
+            "keywords": ["figure", "overview"],
+        },
+        "reranked_hits": [
+            {
+                "chunk_id": "chunk_fig_001",
+                "source_id": "src_fig",
+                "title": "Agent Paper",
+                "section_path": ["Overview"],
+                "citation_anchor": "p2#b0003",
+                "text": "Figure 1 shows the pipeline.",
+                "page_no": 2,
+                "score": 0.88,
+                "metadata": {
+                    "doc_type": "image",
+                    "asset_refs": ["fig-1.png"],
+                    "media_block_type": "figure",
+                },
+            }
+        ],
+    }
+
+    selected = select_citations(preview, top_k=1)
+
+    assert selected == [
+        {
+            "source_id": "src_fig",
+            "chunk_id": "chunk_fig_001",
+            "title": "Agent Paper",
+            "section_path": ["Overview"],
+            "citation_anchor": "p2#b0003",
+            "snippet": "Figure 1 shows the pipeline.",
+            "text": "Figure 1 shows the pipeline.",
+            "page_no": 2,
+            "score": 0.88,
+            "metadata": {
+                "doc_type": "image",
+                "asset_refs": ["fig-1.png"],
+                "media_block_type": "figure",
+            },
+        }
+    ]

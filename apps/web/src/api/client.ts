@@ -1,8 +1,12 @@
 import type {
   ChatResponse,
+  ChatStreamMeta,
   ChatSession,
   ChatSessionDetail,
-  RetrievePreview,
+  Chunk,
+  DirectChatHistoryItem,
+  RetrieveHit,
+  RetrievePreviewResponse,
   Source,
   Space,
 } from "./types";
@@ -19,6 +23,42 @@ type RequestOptions = {
   body?: unknown;
   signal?: AbortSignal;
 };
+
+type DirectChatPayload = {
+  query: string;
+  history?: DirectChatHistoryItem[];
+};
+
+type SpaceChatPayload = {
+  query: string;
+  session_id?: string;
+  kb_ids?: string[];
+  top_k?: number;
+};
+
+type StreamHandlers = {
+  onContent?: (content: string) => void;
+  onMeta?: (meta: ChatStreamMeta) => void;
+};
+
+export function resolveApiBaseUrl(explicitBaseUrl?: string) {
+  const configured = explicitBaseUrl ?? import.meta.env.VITE_ZHISHU_API_BASE;
+  if (configured) {
+    return configured.replace(/\/$/, "");
+  }
+
+  if (typeof window !== "undefined") {
+    const { protocol, hostname, port } = window.location;
+    if (hostname === "127.0.0.1" || hostname === "localhost") {
+      if (port === "8000") {
+        return "/api";
+      }
+      return `${protocol}//${hostname}:8000/api`;
+    }
+  }
+
+  return "/api";
+}
 
 export class ApiError extends Error {
   status: number;
@@ -37,11 +77,8 @@ export class ZhishuApiClient {
   private readonly fetcher: Fetcher;
 
   constructor(options: ClientOptions = {}) {
-    this.baseUrl = (options.baseUrl ?? import.meta.env.VITE_ZHISHU_API_BASE ?? "/api").replace(
-      /\/$/,
-      "",
-    );
-    this.fetcher = options.fetcher ?? fetch;
+    this.baseUrl = resolveApiBaseUrl(options.baseUrl);
+    this.fetcher = options.fetcher ?? fetch.bind(globalThis);
   }
 
   health() {
@@ -82,39 +119,64 @@ export class ZhishuApiClient {
     });
   }
 
-  deleteSource(sourceId: string) {
-    return this.request<void>(`/sources/${encodeURIComponent(sourceId)}`, { method: "DELETE" });
-  }
-
-  retrievePreview(
-    spaceId: string,
+  async uploadPdfSource(
+    kbId: string,
     payload: {
-      query: string;
-      top_k: number;
-      kb_ids?: string[];
-      source_ids?: string[];
-      retrieval_mode?: "lexical" | "milvus" | "auto";
+      title: string;
+      parser_id: "naive" | "book" | "paper";
+      file: File;
     },
   ) {
-    return this.request<RetrievePreview>(
-      `/spaces/${encodeURIComponent(spaceId)}/retrieve-preview`,
-      { method: "POST", body: payload },
+    const body = new FormData();
+    body.set("title", payload.title);
+    body.set("parser_id", payload.parser_id);
+    body.set("file", payload.file);
+
+    const response = await this.fetcher(
+      this.url(`/kbs/${encodeURIComponent(kbId)}/sources/upload-pdf`),
+      {
+        method: "POST",
+        body,
+      },
     );
+    if (!response.ok) {
+      throw await this.toApiError(response);
+    }
+    return (await response.json()) as Source;
   }
 
   chat(
     spaceId: string,
-    payload: {
-      query: string;
-      session_id?: string;
-      kb_ids?: string[];
-      top_k?: number;
-    },
+    payload: SpaceChatPayload,
   ) {
     return this.request<ChatResponse>(`/spaces/${encodeURIComponent(spaceId)}/chat`, {
       method: "POST",
       body: payload,
     });
+  }
+
+  directChat(payload: DirectChatPayload) {
+    return this.request<ChatResponse>("/chat", {
+      method: "POST",
+      body: payload,
+    });
+  }
+
+  async streamDirectChat(
+    payload: DirectChatPayload,
+    handlers: StreamHandlers,
+    signal?: AbortSignal,
+  ) {
+    await this.stream("/chat/stream", payload, handlers, signal);
+  }
+
+  async streamSpaceChat(
+    spaceId: string,
+    payload: SpaceChatPayload,
+    handlers: StreamHandlers,
+    signal?: AbortSignal,
+  ) {
+    await this.stream(`/spaces/${encodeURIComponent(spaceId)}/chat/stream`, payload, handlers, signal);
   }
 
   listChatSessions(spaceId: string) {
@@ -125,6 +187,33 @@ export class ZhishuApiClient {
     return this.request<ChatSessionDetail>(
       `/spaces/${encodeURIComponent(spaceId)}/chat/sessions/${encodeURIComponent(sessionId)}`,
     );
+  }
+
+  listSourceChunks(sourceId: string) {
+    return this.request<Chunk[]>(`/sources/${encodeURIComponent(sourceId)}/chunks`);
+  }
+
+  sourceAssetUrl(sourceId: string, assetRef: string) {
+    return this.url(
+      `/sources/${encodeURIComponent(sourceId)}/assets/${encodeURIComponent(assetRef)}`,
+    );
+  }
+
+  retrievePreview(
+    spaceId: string,
+    payload: {
+      query: string;
+      top_k?: number;
+      kb_ids?: string[];
+    },
+  ) {
+    return this.request<RetrievePreviewResponse>(
+      `/spaces/${encodeURIComponent(spaceId)}/retrieve-preview`,
+      {
+        method: "POST",
+        body: payload,
+      },
+    ).then(normalizeRetrievePreviewResponse);
   }
 
   private async request<T>(path: string, options: RequestOptions = {}): Promise<T> {
@@ -150,6 +239,69 @@ export class ZhishuApiClient {
     return `${this.baseUrl}${path.startsWith("/") ? path : `/${path}`}`;
   }
 
+  private async stream(
+    path: string,
+    payload: unknown,
+    handlers: StreamHandlers,
+    signal?: AbortSignal,
+  ) {
+    const response = await this.fetcher(this.url(path), {
+      method: "POST",
+      headers: {
+        Accept: "text/event-stream",
+        "Content-Type": "application/json",
+      },
+      body: JSON.stringify(payload),
+      signal,
+    });
+    if (!response.ok) {
+      throw await this.toApiError(response);
+    }
+    if (!response.body) {
+      throw new ApiError(500, "Streaming response body is missing", null);
+    }
+
+    const reader = response.body.getReader();
+    const decoder = new TextDecoder();
+    let buffer = "";
+    while (true) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      buffer += decoder.decode(value, { stream: true });
+      let boundary = buffer.indexOf("\n\n");
+      while (boundary !== -1) {
+        const event = buffer.slice(0, boundary);
+        buffer = buffer.slice(boundary + 2);
+        boundary = buffer.indexOf("\n\n");
+        const line = event
+          .split("\n")
+          .find((item) => item.startsWith("data: "));
+        if (!line) continue;
+        const payloadText = line.slice(6);
+        const parsed = JSON.parse(payloadText) as {
+          type?: string;
+          content?: string;
+          session_id?: string;
+          grounded?: boolean;
+          citations?: RetrieveHit[];
+          retrieval?: Record<string, unknown>;
+        };
+        if (parsed.type === "content" && parsed.content) {
+          handlers.onContent?.(parsed.content);
+          continue;
+        }
+        if (parsed.type === "meta") {
+          handlers.onMeta?.({
+            session_id: parsed.session_id,
+            grounded: parsed.grounded,
+            citations: parsed.citations,
+            retrieval: parsed.retrieval,
+          });
+        }
+      }
+    }
+  }
+
   private async toApiError(response: Response) {
     let detail: unknown = response.statusText;
     try {
@@ -163,6 +315,25 @@ export class ZhishuApiClient {
         : String(detail || `HTTP ${response.status}`);
     return new ApiError(response.status, message, detail);
   }
+}
+
+function normalizeRetrievePreviewResponse(payload: RetrievePreviewResponse): RetrievePreviewResponse {
+  const hits =
+    payload.hits ??
+    payload.reranked_hits ??
+    payload.hybrid_hits ??
+    payload.sparse_hits ??
+    payload.dense_hits ??
+    [];
+  const retrieval =
+    payload.retrieval ??
+    payload.index ??
+    undefined;
+  return {
+    ...payload,
+    hits,
+    retrieval,
+  };
 }
 
 export const api = new ZhishuApiClient();

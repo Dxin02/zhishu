@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import json
 import shutil
+import base64
 from dataclasses import asdict, is_dataclass
 from datetime import datetime
 from pathlib import Path
@@ -193,6 +194,42 @@ class FileStore:
         with (source_dir / "blocks.jsonl").open("w", encoding="utf-8") as handle:
             for block in document.blocks:
                 handle.write(json.dumps(_to_jsonable(block), ensure_ascii=False) + "\n")
+
+    def save_source_assets(
+        self,
+        *,
+        source_id: str,
+        assets: dict[str, dict[str, str]],
+    ) -> None:
+        if not assets:
+            return
+        source = self.get_source(source_id)
+        source_dir = self._source_dir_for(source) if source is not None else self.sources_dir / source_id
+        assets_dir = source_dir / "assets"
+        assets_dir.mkdir(parents=True, exist_ok=True)
+        for asset_ref, payload in assets.items():
+            if not asset_ref.strip():
+                continue
+            data_base64 = str(payload.get("data_base64", "") or "").strip()
+            if not data_base64:
+                continue
+            try:
+                asset_bytes = base64.b64decode(data_base64)
+            except Exception:
+                continue
+            (assets_dir / Path(asset_ref).name).write_bytes(asset_bytes)
+
+    def get_source_asset_path(self, source_id: str, asset_ref: str) -> Path | None:
+        safe_name = Path(asset_ref).name
+        if not safe_name or safe_name != asset_ref:
+            return None
+        artifact_root = self._artifact_path(source_id, "source.json")
+        if artifact_root is None:
+            return None
+        path = artifact_root.parent / "assets" / safe_name
+        if not path.exists() or not path.is_file():
+            return None
+        return path
 
     def get_blocks(self, source_id: str) -> list[DocumentBlock]:
         path = self._artifact_path(source_id, "blocks.jsonl")

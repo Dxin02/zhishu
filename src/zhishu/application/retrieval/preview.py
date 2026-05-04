@@ -540,16 +540,11 @@ def _searchable_chunks(chunks: list[Chunk]) -> list[Chunk]:
 
 
 def _is_primary_retrieval_chunk(chunk: Chunk) -> bool:
-    doc_type = str(chunk.metadata.get("doc_type", "") or "").strip().lower()
-    return doc_type not in {"image", "table"}
+    return True
 
 
 def _is_primary_retrieval_payload(payload: dict[str, Any]) -> bool:
-    metadata = payload.get("metadata")
-    if not isinstance(metadata, dict):
-        return True
-    doc_type = str(metadata.get("doc_type", "") or "").strip().lower()
-    return doc_type not in {"image", "table"}
+    return True
 
 
 def _filtered_sources(

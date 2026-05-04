@@ -3,7 +3,8 @@
   "private": true,
   "type": "module",
   "scripts": {
-    "web:dev": "npm --workspace apps/web run dev",
+    "api:dev": "PYTHONPATH=src:. python scripts/dev_api.py",
+    "web:dev": "node scripts/dev_web.mjs",
     "web:build": "npm --workspace apps/web run build",
     "web:test": "npm --workspace apps/web run test -- --run"
   },

@@ -3,6 +3,7 @@ from __future__ import annotations
 import json
 import os
 import time
+import base64
 from collections.abc import Callable
 from io import BytesIO
 from pathlib import Path
@@ -642,6 +643,7 @@ def _parse_precise_zip_payload(
             blocks = _blocks_from_content_list(content_list)
         else:
             blocks = _blocks_from_markdown(markdown_body=markdown_body, source_name=source_name)
+        assets = _extract_zip_assets(archive)
 
     metadata = {
         "parser": parser_name,
@@ -651,6 +653,7 @@ def _parse_precise_zip_payload(
         "title": _infer_title(markdown_body=markdown_body, source_name=source_name),
         "markdown_body": markdown_body,
         "blocks": blocks,
+        "assets": assets,
         "metadata": metadata,
     }
 
@@ -696,6 +699,7 @@ def _parse_local_service_payload(
         "title": _infer_title(markdown_body=markdown_body, source_name=source_name),
         "markdown_body": markdown_body,
         "blocks": blocks,
+        "assets": _normalize_local_service_assets(images),
         "metadata": {
             "parser": "mineru_local_service",
             "parser_backend": "mineru-local-service",
@@ -718,6 +722,58 @@ def _find_optional_zip_member(archive: ZipFile, *, suffixes: tuple[str, ...]) ->
         if name.endswith(suffixes):
             return name
     return None
+
+
+def _extract_zip_assets(archive: ZipFile) -> dict[str, dict[str, str]]:
+    assets: dict[str, dict[str, str]] = {}
+    for name in archive.namelist():
+        normalized = name.strip()
+        if not normalized or normalized.endswith("/"):
+            continue
+        if "/images/" not in normalized and not normalized.startswith("images/"):
+            continue
+        data = archive.read(name)
+        asset_ref = Path(normalized).name
+        content_type = _guess_asset_content_type(asset_ref)
+        assets[asset_ref] = {
+            "content_type": content_type,
+            "data_base64": base64.b64encode(data).decode("ascii"),
+        }
+    return assets
+
+
+def _normalize_local_service_assets(images: dict[str, Any]) -> dict[str, dict[str, str]]:
+    assets: dict[str, dict[str, str]] = {}
+    for asset_ref, payload in images.items():
+        if not isinstance(asset_ref, str) or not asset_ref.strip():
+            continue
+        if not isinstance(payload, str) or not payload.strip():
+            continue
+        content_type, data_base64 = _split_data_url(payload)
+        assets[Path(asset_ref).name] = {
+            "content_type": content_type,
+            "data_base64": data_base64,
+        }
+    return assets
+
+
+def _split_data_url(payload: str) -> tuple[str, str]:
+    if payload.startswith("data:") and ";base64," in payload:
+        header, data_base64 = payload.split(";base64,", 1)
+        return header.removeprefix("data:"), data_base64.strip()
+    return "application/octet-stream", payload.strip()
+
+
+def _guess_asset_content_type(asset_ref: str) -> str:
+    suffix = Path(asset_ref).suffix.lower()
+    return {
+        ".png": "image/png",
+        ".jpg": "image/jpeg",
+        ".jpeg": "image/jpeg",
+        ".gif": "image/gif",
+        ".webp": "image/webp",
+        ".svg": "image/svg+xml",
+    }.get(suffix, "application/octet-stream")
 
 
 def _extract_single_local_service_result(payload: dict[str, Any]) -> dict[str, Any]:

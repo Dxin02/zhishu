@@ -1382,6 +1382,7 @@ def test_build_chunks_pdf_image_blocks_are_materialized_as_media_chunks() -> Non
     assert image_chunk.text == "图像说明"
     assert image_chunk.metadata["media_block_type"] == "image"
     assert image_chunk.metadata["doc_type_kwd"] == "image"
+    assert image_chunk.metadata["asset_refs"] == ["fig-1.png"]
 
 
 def test_build_chunks_uses_grouping_rules_for_mineru_native_types() -> None:
@@ -1466,6 +1467,8 @@ def test_build_chunks_uses_grouping_rules_for_mineru_native_types() -> None:
     assert "| A | B |" not in text_chunk.text
     assert "1" not in text_chunk.text
     assert media_block_types == ["chart", "equation", "table"]
+    table_chunk = next(chunk for chunk in chunks if chunk.metadata.get("media_block_type") == "table")
+    assert table_chunk.metadata["table_html"] == "<table><tr><td>1</td></tr></table>"
 
 
 def test_build_chunks_pdf_page_number_like_layout_noise_is_excluded_from_main_text_chunk() -> None:

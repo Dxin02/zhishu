@@ -42,6 +42,11 @@ parse -> chunk -> embed -> index
 - 支持在 `space` 下管理一个或多个 `kb`
 - 支持基于 `space` 范围的检索预览
 - 支持基于检索证据的聊天
+- 支持前端 `Chat-first` 工作台：
+  - 默认可直接进行无资料对话
+  - 创建 `space` 后在聊天输入栏旁上传 PDF
+  - PDF 默认走 `paper` parser，并自动解析、切块、索引
+  - `资料库` 独立页面查看 source 状态与检索效果
 - 保留 citation、block、page、parent-child chunk 等调试与溯源信息
 
 ---
@@ -155,7 +160,7 @@ User Message
 当前主页面聚焦：
 
 ```text
-资料上传 -> 自动入库 -> 检索预览 -> 证据化长过程问答
+默认聊天 -> 创建 Space -> 上传 PDF -> 自动入库 -> 证据化问答 -> 资料库查看检索效果
 ```
 ---
 
@@ -187,37 +192,134 @@ cd zhishu
 
 ### 2. 配置环境变量
 
-创建 `.env` 文件：
+创建 `.env` 文件，推荐直接从 `.env.example` 复制后再填值：
 
 ```env
+ZHISHU_ENV=development
+ZHISHU_WORKSPACE=.zhishu
+ZHISHU_API_HOST=127.0.0.1
+ZHISHU_API_PORT=8000
+ZHISHU_CORS_ORIGINS=["http://127.0.0.1:5173","http://localhost:5173"]
+
+ZHISHU_PDF_PARSER_BACKEND=mineru_local_service
+ZHISHU_MINERU_LOCAL_SERVICE_URL=http://127.0.0.1:8001
+ZHISHU_MINERU_LOCAL_BACKEND=hybrid-auto-engine
+
+ZHISHU_VECTORSTORE=milvus
+ZHISHU_MILVUS_URI=.zhishu/milvus_lite.db
+
+ZHISHU_LLM_PROVIDER=openai
 OPENAI_API_KEY=your_api_key
 OPENAI_BASE_URL=your_openai_compatible_base_url
-EMBEDDING_MODEL=your_embedding_model
-LLM_MODEL=your_llm_model
+OPENAI_MODEL=gpt-4o-mini
 
-MINERU_BACKEND=local
-MINERU_API_KEY=optional_if_using_cloud_api
-
-MILVUS_URI=./data/milvus_lite.db
+ZHISHU_EMBEDDING_PROVIDER=openai
+OPENAI_EMBEDDING_MODEL=text-embedding-3-small
 ```
 
-具体变量名以 `.env.example` 为准。
+说明：
 
-### 3. 启动后端
+- chat LLM 默认读取 `OPENAI_API_KEY / OPENAI_BASE_URL / OPENAI_MODEL`
+- embedding 默认也可直接复用 `OPENAI_*`
+- 如需 embedding 专用端点，可改填 `ZHISHU_EMBEDDING_API_KEY / ZHISHU_EMBEDDING_BASE_URL / ZHISHU_EMBEDDING_MODEL`
+- 当前真实 PDF baseline 使用本地 `MinerU service`
 
-```bash
-cd backend
-pip install -r requirements.txt
-uvicorn app.main:app --reload
-```
-
-### 4. 启动前端
+### 3. 安装依赖
 
 ```bash
-cd frontend
+python -m pip install -e ".[dev,retrieval]"
 npm install
-npm run dev
 ```
+
+### 4. 启动 MinerU 本地服务
+
+`zhishu` conda 环境中已包含 `mineru-api` 可执行文件。注意后端要占用 `8000`，所以 MinerU 请显式跑在 `8001`：
+
+```bash
+source /home/wdx/miniconda3/etc/profile.d/conda.sh
+conda activate zhishu
+mineru-api --host 127.0.0.1 --port 8001
+```
+
+健康检查：
+
+```bash
+curl --noproxy '*' http://127.0.0.1:8001/health
+```
+
+### 5. 启动后端 API
+
+```bash
+source /home/wdx/miniconda3/etc/profile.d/conda.sh
+conda activate zhishu
+PYTHONPATH=src:. python scripts/dev_api.py
+```
+
+说明：
+
+- 这个 launcher 会固定使用 `127.0.0.1:8000`
+- 如果旧的 zhishu `uvicorn apps.api.main:app` 进程，或其残留的 `multiprocessing.spawn` 子进程还占着 `8000`，它会先自动清理再启动
+- 如果 `8000` 被别的非 zhishu 服务占用，它会拒绝自动杀进程，并把占用信息打印出来
+
+健康检查：
+
+```bash
+curl --noproxy '*' http://127.0.0.1:8000/api/health
+```
+
+### 6. 启动前端
+
+```bash
+npm run web:dev
+```
+
+说明：
+
+- 这个 launcher 会固定使用 `http://127.0.0.1:5173`
+- 如果旧的本仓库 Vite 进程还占着 `5173`，它会先自动清理再启动
+- 不再自动跳到 `5174/5175/...`
+
+### 7. 浏览器操作路径
+
+推荐直接使用真实 PDF：
+
+- 文件：`testing/pdfs/2602.06036_paper.pdf`
+- parser：前端固定走 `paper`
+
+浏览器里建议按下面顺序走：
+
+1. 打开 `http://127.0.0.1:5173`
+2. 默认先进入大聊天界面，可直接做无资料对话
+3. 在左侧创建 `Space`
+4. 选中该 `Space` 后，在聊天输入栏左侧点击 `上传 PDF`
+5. 前端会自动从文件名带出标题，确认后点 `导入并创建索引`
+6. 导入完成后切到 `资料库` 页面，查看 source 状态和 `Retrieval Preview`
+7. 回到聊天页，对当前 `Space` 做 grounded chat
+
+### 8. 常见问题
+
+`API 未连接`
+
+- 先确认后端健康检查：`curl --noproxy '*' http://127.0.0.1:8000/api/health`
+- 再确认前端固定跑在 `http://127.0.0.1:5173`
+- 当前前端默认请求同机 `127.0.0.1:8000/api`；不要让 Vite 自动漂移到 `5174+`
+
+`Port 8000 is occupied` / `Address already in use`
+
+- 优先用 `PYTHONPATH=src:. python scripts/dev_api.py`
+- 这个脚本会自动清理当前仓库的旧 `uvicorn` 或 reload 残留进程
+- 如果提示被非 zhishu 进程占用，说明真有别的服务占着 `8000`，需要先处理那个进程
+
+`Port 5173 is already in use`
+
+- 用 `npm run web:dev`
+- 这个脚本会自动清理当前仓库残留的 Vite 进程组，并固定前端端口为 `5173`
+
+`知识库里有什么内容` 回答不全
+
+- 这是当前后端已知边界
+- 目前主链路仍偏向 chunk retrieval 问答，不是 source-level 资料目录概览
+- 下一步会补 `space` 级资料概览 / source catalog 能力，而不是继续靠普通检索硬答
 
 ---
 
@@ -225,8 +327,8 @@ npm run dev
 
 ```text
 zhishu/
-├── backend/        # FastAPI 后端
-├── frontend/       # Vite + React 前端
+├── apps/api/       # FastAPI 入口
+├── apps/web/       # Vite + React 前端
 ├── docs/           # 本地开发说明、计划和阶段状态
 ├── .artifacts/     # 真实验证产物说明
 ├── README.md       # 项目说明

@@ -55,7 +55,10 @@ def select_citations(preview: dict[str, Any], *, top_k: int) -> list[dict[str, A
                 "section_path": row.get("section_path") or [],
                 "citation_anchor": row.get("citation_anchor"),
                 "snippet": _citation_snippet(row),
+                "text": str(row.get("text") or row.get("snippet") or ""),
+                "page_no": row.get("page_no"),
                 "score": row.get("score", 0.0),
+                "metadata": dict(row.get("metadata") or {}),
             }
         )
         if len(selected) >= max(min(top_k, 4), 1):

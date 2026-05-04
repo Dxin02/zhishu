@@ -6,6 +6,7 @@ from zhishu.application.agent.tools import (
     RetrieveKnowledgeTool,
     build_retrieve_knowledge_executor,
 )
+from zhishu.application.ingestion.source_import import build_pdf_parser_from_env
 from zhishu.core.config import get_settings
 from zhishu.infrastructure.embeddings.openai_provider import (
     EmbeddingConfigurationError,
@@ -71,3 +72,7 @@ def _default_vector_store():
 
 def get_vector_store():
     return _default_vector_store()
+
+
+def get_pdf_parser():
+    return build_pdf_parser_from_env()

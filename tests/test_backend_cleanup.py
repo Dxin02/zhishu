@@ -70,3 +70,25 @@ def test_web_app_no_longer_calls_topic_memory_or_report_endpoints() -> None:
     assert "Topic" not in types_text
     assert "memorySummary" not in app_text
     assert "generateReport" not in app_text
+
+
+def test_web_app_uses_chat_first_shell_and_library_view() -> None:
+    repo_root = Path(__file__).resolve().parents[1]
+
+    client_text = (repo_root / "apps/web/src/api/client.ts").read_text(encoding="utf-8")
+    types_text = (repo_root / "apps/web/src/api/types.ts").read_text(encoding="utf-8")
+    app_text = (repo_root / "apps/web/src/App.tsx").read_text(encoding="utf-8")
+
+    assert "listChatSessions(" in client_text
+    assert "getChatSession(" in client_text
+    assert "streamDirectChat(" in client_text
+    assert "streamSpaceChat(" in client_text
+    assert "retrievePreview(" in client_text
+    assert "deleteSource(" not in client_text
+    assert "ChatStreamMeta" in types_text
+    assert "runRetrievePreview" in app_text
+    assert "deleteSource(" not in app_text
+    assert "无资料对话" in app_text
+    assert "导入并创建索引" in app_text
+    assert "Retrieval Preview" in app_text
+    assert 'Session {sessionId || "pending"}' not in app_text

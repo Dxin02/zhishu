@@ -43,7 +43,7 @@ export type Chunk = {
   page_no: number | null;
   tags: string[];
   citation_anchor: string;
-  metadata: Record<string, string>;
+  metadata: Record<string, unknown>;
 };
 
 export type RetrieveHit = {
@@ -64,22 +64,14 @@ export type RetrieveHit = {
   [key: string]: unknown;
 };
 
-export type RetrievePreview = {
-  query?: string;
-  rewritten_query?: string;
-  dense_hits?: RetrieveHit[];
-  sparse_hits?: RetrieveHit[];
+export type RetrievePreviewResponse = {
+  hits: RetrieveHit[];
+  retrieval?: Record<string, unknown>;
   reranked_hits?: RetrieveHit[];
   hybrid_hits?: RetrieveHit[];
-  filters?: {
-    space_id?: string;
-    kb_ids?: string[];
-    tags?: string[];
-    source_ids?: string[];
-  };
+  sparse_hits?: RetrieveHit[];
+  dense_hits?: RetrieveHit[];
   index?: Record<string, unknown>;
-  hits?: RetrieveHit[];
-  warnings?: string[];
   [key: string]: unknown;
 };
 
@@ -92,6 +84,18 @@ export type ChatResponse = {
   citations?: RetrieveHit[];
   retrieval?: Record<string, unknown>;
   [key: string]: unknown;
+};
+
+export type DirectChatHistoryItem = {
+  role: "user" | "assistant";
+  content: string;
+};
+
+export type ChatStreamMeta = {
+  session_id?: string;
+  grounded?: boolean;
+  citations?: RetrieveHit[];
+  retrieval?: Record<string, unknown>;
 };
 
 export type ChatMessageItem = {

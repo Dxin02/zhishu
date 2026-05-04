@@ -137,6 +137,16 @@ class ChatRequest(BaseModel):
     retrieval_mode: Literal["lexical", "milvus", "auto"] = "milvus"
 
 
+class DirectChatHistoryItem(BaseModel):
+    role: Literal["user", "assistant"]
+    content: str = Field(min_length=1)
+
+
+class DirectChatRequest(BaseModel):
+    query: str = Field(min_length=1)
+    history: list[DirectChatHistoryItem] = Field(default_factory=list)
+
+
 class ChatMessageResponse(BaseModel):
     role: str
     content: str
