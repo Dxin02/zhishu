@@ -102,6 +102,7 @@ class MilvusAdapter:
         schema.add_field("available_int", api.DataType.INT64)
         schema.add_field("mom_id", api.DataType.VARCHAR, max_length=128)
         schema.add_field("source_type", api.DataType.VARCHAR, max_length=64)
+        schema.add_field("modality", api.DataType.VARCHAR, max_length=32)
         schema.add_field("metadata", api.DataType.JSON)
         schema.add_field("dense_vector", api.DataType.FLOAT_VECTOR, dim=dimension)
         schema.add_field("sparse_vector", api.DataType.SPARSE_FLOAT_VECTOR)
@@ -284,6 +285,11 @@ def chunk_to_milvus_entity(*, chunk: Chunk, dense_vector: list[float]) -> dict[s
         "available_int": int(chunk.available_int),
         "mom_id": str(chunk.mom_id or ""),
         "source_type": str(chunk.metadata.get("source_type", "")),
+        "modality": str(
+            chunk.metadata.get("modality")
+            or chunk.metadata.get("doc_type")
+            or "text"
+        ),
         "metadata": dict(chunk.metadata),
         "dense_vector": dense_vector,
     }
@@ -383,6 +389,7 @@ def _default_output_fields() -> list[str]:
         "available_int",
         "mom_id",
         "source_type",
+        "modality",
         "metadata",
     ]
 

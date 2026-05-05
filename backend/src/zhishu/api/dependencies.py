@@ -7,6 +7,8 @@ from zhishu.application.agent.tools import (
     build_retrieve_knowledge_executor,
 )
 from zhishu.application.ingestion.source_import import build_pdf_parser_from_env
+from zhishu.application.retrieval.query_enhancers import build_query_enhancer_from_env
+from zhishu.application.retrieval.rerankers import build_reranker_from_env
 from zhishu.core.config import get_settings
 from zhishu.infrastructure.embeddings.openai_provider import (
     EmbeddingConfigurationError,
@@ -42,6 +44,8 @@ def get_agent_loop() -> ControlledAgentLoop:
     except (EmbeddingConfigurationError, MilvusConfigurationError):
         embedding_provider = None
         vector_store = None
+    query_enhancer = get_query_enhancer()
+    reranker = get_reranker()
     tool_registry = AgentToolRegistry(
         tools={
             "retrieve_knowledge": RetrieveKnowledgeTool(
@@ -49,6 +53,8 @@ def get_agent_loop() -> ControlledAgentLoop:
                     store=store,
                     embedding_provider=embedding_provider,
                     vector_store=vector_store,
+                    query_enhancer=query_enhancer,
+                    reranker=reranker,
                 )
             )
         }
@@ -76,3 +82,11 @@ def get_vector_store():
 
 def get_pdf_parser():
     return build_pdf_parser_from_env()
+
+
+def get_reranker():
+    return build_reranker_from_env()
+
+
+def get_query_enhancer():
+    return build_query_enhancer_from_env()

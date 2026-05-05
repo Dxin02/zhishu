@@ -14,7 +14,7 @@ from zhishu.core.errors import NotFoundError, ZhishuError
 from zhishu.core.time import utc_now
 from zhishu.domain.chunks import Chunk
 from zhishu.domain.sources import SourceStatus
-from zhishu.infrastructure.embeddings import EmbeddingProvider
+from zhishu.infrastructure.embeddings import EmbeddingInput, EmbeddingProvider
 from zhishu.infrastructure.storage.file_store import FileStore
 from zhishu.infrastructure.vectorstore.milvus import chunk_to_milvus_entity
 
@@ -56,7 +56,11 @@ def index_source_chunks(
     if not searchable_chunks:
         raise ZhishuError("Source has no chunks to index")
 
-    vectors = embedding_provider.embed_documents([chunk.text for chunk in searchable_chunks])
+    vectors = _embed_chunks(
+        store=store,
+        embedding_provider=embedding_provider,
+        chunks=searchable_chunks,
+    )
     if len(vectors) != len(searchable_chunks):
         raise ZhishuError("Embedding provider returned a mismatched vector count")
 
@@ -76,6 +80,65 @@ def index_source_chunks(
         indexed_chunk_count=len(chunks),
         collection_name=str(result.get("collection_name", "")),
     )
+
+
+def _embed_chunks(
+    *,
+    store: FileStore,
+    embedding_provider: EmbeddingProvider,
+    chunks: list[Chunk],
+) -> list[list[float]]:
+    if all(_chunk_modality(chunk) == "text" for chunk in chunks):
+        return embedding_provider.embed_documents([chunk.text for chunk in chunks])
+    embed_items = getattr(embedding_provider, "embed_items", None)
+    if callable(embed_items):
+        items = [_chunk_embedding_input(store=store, chunk=chunk) for chunk in chunks]
+        return list(embed_items(items))
+    return embedding_provider.embed_documents([chunk.text for chunk in chunks])
+
+
+def _chunk_embedding_input(*, store: FileStore, chunk: Chunk) -> EmbeddingInput:
+    metadata = dict(chunk.metadata)
+    modality = _chunk_modality(chunk)
+    image_path = _resolve_chunk_image_path(store=store, chunk=chunk, metadata=metadata)
+    return EmbeddingInput(
+        modality=modality,
+        text=chunk.text,
+        image_path=image_path,
+        metadata=metadata,
+        chunk_id=chunk.chunk_id,
+        source_id=chunk.source_id,
+    )
+
+
+def _chunk_modality(chunk: Chunk) -> str:
+    metadata = dict(chunk.metadata)
+    return str(
+        metadata.get("modality")
+        or metadata.get("doc_type")
+        or "text"
+    ).strip().lower() or "text"
+
+
+def _resolve_chunk_image_path(
+    *,
+    store: FileStore,
+    chunk: Chunk,
+    metadata: dict[str, object],
+) -> str:
+    direct_path = str(metadata.get("asset_path") or "").strip()
+    if direct_path:
+        return direct_path
+    asset_refs = metadata.get("asset_refs") or []
+    if not isinstance(asset_refs, list):
+        return ""
+    for asset_ref in asset_refs:
+        if not isinstance(asset_ref, str) or not asset_ref.strip():
+            continue
+        path = store.get_source_asset_path(chunk.source_id, asset_ref.strip())
+        if path is not None:
+            return str(path)
+    return ""
 
 
 def build_entities_for_chunks(

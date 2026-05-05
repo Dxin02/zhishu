@@ -86,7 +86,8 @@ def _citation_rank(row: dict[str, Any], *, query_analysis: dict[str, Any]) -> fl
         for keyword in (query_analysis.get("keywords") or [])
         if str(keyword).strip()
     ]
-    base = float(row.get("score", 0.0) or 0.0)
+    base = float(row.get("rerank_score", row.get("score", 0.0)) or 0.0)
+    raw_score = float(row.get("score", 0.0) or 0.0)
     keyword_bonus = min(
         sum(0.08 for keyword in keywords if keyword and keyword in text),
         0.4,
@@ -101,7 +102,9 @@ def _citation_rank(row: dict[str, Any], *, query_analysis: dict[str, Any]) -> fl
     ):
         numeric_bonus += 0.12
     section_bonus = 0.06 if any(section in text for section in ("result", "experiment", "模型", "instruct")) else 0.0
-    return base + keyword_bonus + numeric_bonus + section_bonus
+    media_bonus = _citation_media_bonus(query=query, row=row, text=text)
+    section_prior = _citation_section_prior(query=query, row=row, text=text)
+    return base + raw_score * 0.05 + keyword_bonus + numeric_bonus + section_bonus + media_bonus + section_prior
 
 
 def _asks_for_number_or_comparison(query: str) -> bool:
@@ -119,6 +122,83 @@ def _asks_for_number_or_comparison(query: str) -> bool:
         "加速",
     )
     return any(marker in query for marker in markers)
+
+
+def _citation_media_bonus(*, query: str, row: dict[str, Any], text: str) -> float:
+    metadata = dict(row.get("metadata") or {})
+    modality = str(
+        metadata.get("modality")
+        or metadata.get("doc_type")
+        or metadata.get("media_block_type")
+        or ""
+    ).lower()
+    has_assets = bool(metadata.get("asset_refs"))
+    if not _asks_for_figure_or_media(query):
+        return 0.0
+
+    bonus = 0.0
+    if modality in {"image", "figure", "chart", "table"} or has_assets:
+        bonus += 0.24
+    elif any(marker in text for marker in ("figure ", "figure.", "figure:", "table ", "chart ")):
+        bonus -= 0.1
+    return bonus
+
+
+def _citation_section_prior(*, query: str, row: dict[str, Any], text: str) -> float:
+    joined_path = " ".join(str(item) for item in (row.get("section_path") or [])).lower()
+    bonus = 0.0
+    if _is_problem_query(query):
+        if any(token in joined_path for token in ("abstract", "introduction", "background", "motivation", "overview")):
+            bonus += 0.16
+        if any(token in joined_path for token in ("experiment", "ablation", "benchmark", "result")):
+            bonus -= 0.12
+    elif _asks_for_figure_or_media(query):
+        if "figure" in joined_path or "overview" in joined_path:
+            bonus += 0.08
+    if any(token in joined_path for token in ("references", "acknowledgements", "appendix")):
+        bonus -= 0.2
+    if "display" in joined_path or "部分内容展示" in joined_path:
+        bonus -= 0.08
+    if _is_problem_query(query) and any(term in text for term in ("experiment", "benchmark", "ablation")):
+        bonus -= 0.04
+    return bonus
+
+
+def _asks_for_figure_or_media(query: str) -> bool:
+    lowered = (query or "").strip().lower()
+    if not lowered:
+        return False
+    markers = (
+        "figure",
+        "fig.",
+        "chart",
+        "diagram",
+        "table",
+        "image",
+        "illustrate",
+        "illustrates",
+        "show me",
+        "shown in",
+    )
+    if any(marker in lowered for marker in markers):
+        return True
+    return any(token in query for token in ("图", "图片", "图表", "表", "表格", "示意图", "展示"))
+
+
+def _is_problem_query(query: str) -> bool:
+    lowered = (query or "").strip().lower()
+    if not lowered:
+        return False
+    markers = (
+        "what problem",
+        "which problem",
+        "what bottleneck",
+        "solve",
+        "solves",
+    )
+    if any(marker in lowered for marker in markers):
+        return True
+    return any(token in query for token in ("什么问题", "解决什么", "瓶颈", "痛点"))
 
 
 def select_related_hits(
@@ -187,6 +267,8 @@ def build_retrieve_knowledge_executor(
     store,
     embedding_provider=None,
     vector_store=None,
+    query_enhancer=None,
+    reranker=None,
 ) -> ToolExecutor:
     async def execute(**kwargs: Any) -> dict[str, Any]:
         query = str(kwargs["query"])
@@ -209,6 +291,8 @@ def build_retrieve_knowledge_executor(
             retrieval_mode=retrieval_mode,
             embedding_provider=embedding_provider,
             vector_store=vector_store,
+            query_enhancer=query_enhancer,
+            reranker=reranker,
         )
         citations = select_citations(preview, top_k=top_k)
         related_hits = select_related_hits(preview, citations=citations, limit=2)

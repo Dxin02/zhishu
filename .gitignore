@@ -50,3 +50,6 @@ coverage/
 # Logs and temp outputs
 *.log
 mineru_output/
+
+# Local model weights
+models/

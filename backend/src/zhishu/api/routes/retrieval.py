@@ -2,7 +2,13 @@ from typing import Any
 
 from fastapi import APIRouter, Depends, HTTPException, Request, status
 
-from zhishu.api.dependencies import get_embedding_provider, get_file_store, get_vector_store
+from zhishu.api.dependencies import (
+    get_embedding_provider,
+    get_file_store,
+    get_query_enhancer,
+    get_reranker,
+    get_vector_store,
+)
 from zhishu.api.schemas import RetrievePreviewRequest
 from zhishu.application.retrieval.preview import preview_space_retrieval
 from zhishu.infrastructure.storage.file_store import FileStore
@@ -23,6 +29,8 @@ async def retrieve_preview(
         try:
             embedding_provider = _resolve_dependency(request, get_embedding_provider)
             vector_store = _resolve_dependency(request, get_vector_store)
+            query_enhancer = _resolve_dependency(request, get_query_enhancer)
+            reranker = _resolve_dependency(request, get_reranker)
             return _public_preview_response(
                 preview_space_retrieval(
                     store=store,
@@ -35,6 +43,8 @@ async def retrieve_preview(
                     retrieval_mode="milvus",
                     embedding_provider=embedding_provider,
                     vector_store=vector_store,
+                    query_enhancer=query_enhancer,
+                    reranker=reranker,
                 )
             )
         except Exception as exc:
@@ -53,6 +63,8 @@ async def retrieve_preview(
                     tags=payload.tags,
                     source_ids=payload.source_ids,
                     retrieval_mode="auto",
+                    query_enhancer=_resolve_dependency(request, get_query_enhancer),
+                    reranker=_resolve_dependency(request, get_reranker),
                     fallback_reason=str(exc),
                 )
             )
@@ -67,6 +79,8 @@ async def retrieve_preview(
             tags=payload.tags,
             source_ids=payload.source_ids,
             retrieval_mode=payload.retrieval_mode,
+            query_enhancer=_resolve_dependency(request, get_query_enhancer),
+            reranker=_resolve_dependency(request, get_reranker),
         )
     )
 

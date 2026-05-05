@@ -7,6 +7,9 @@
 from __future__ import annotations
 
 import os
+import sys
+from pathlib import Path
+from typing import Any
 
 import httpx
 
@@ -15,7 +18,7 @@ try:  # pragma: no cover - CI 未安装 openai 时也要允许项目正常导入
 except ImportError:  # pragma: no cover
     OpenAI = None  # type: ignore[assignment]
 
-from . import EmbeddingProvider
+from . import EmbeddingInput, EmbeddingProvider
 
 
 class EmbeddingConfigurationError(RuntimeError):
@@ -47,6 +50,171 @@ class OpenAIEmbeddingProvider:
         response = self.client.embeddings.create(model=self.model, input=[text])
         return list(response.data[0].embedding)
 
+    def embed_items(self, items: list[EmbeddingInput]) -> list[list[float]]:
+        return self.embed_documents([item.text for item in items])
+
+
+class GMEQwen2VLEmbeddingProvider:
+    """基于本地 GME-Qwen2-VL 的多模态 embedding provider。"""
+
+    def __init__(
+        self,
+        *,
+        model: Any,
+        model_name: str,
+        device: str = "cpu",
+        query_prompt: str = "",
+        backend: str = "sentence_transformer",
+    ) -> None:
+        self.model = model
+        self.model_name = model_name
+        self.device = device
+        self.query_prompt = query_prompt.strip()
+        self.backend = backend
+
+    def embed_documents(self, texts: list[str]) -> list[list[float]]:
+        if not texts:
+            return []
+        return self._encode([{"text": text} for text in texts])
+
+    def embed_query(self, text: str) -> list[float]:
+        query_text = text.strip()
+        if self.query_prompt:
+            query_text = f"{self.query_prompt}\n\n{query_text}".strip()
+        return self._encode([{"text": query_text}])[0]
+
+    def embed_items(self, items: list[EmbeddingInput]) -> list[list[float]]:
+        encoded_inputs = [self._item_to_model_input(item) for item in items]
+        return self._encode(encoded_inputs)
+
+    def _item_to_model_input(self, item: EmbeddingInput) -> dict[str, str]:
+        payload: dict[str, str] = {}
+        if item.text.strip():
+            payload["text"] = item.text
+        if item.modality in {"image", "figure", "chart"} and item.image_path.strip():
+            payload["image"] = item.image_path
+        if not payload:
+            payload["text"] = ""
+        return payload
+
+    def _encode(self, inputs: list[dict[str, str]]) -> list[list[float]]:
+        if self.backend == "local_gme_qwen2_vl":
+            if hasattr(self.model, "embed"):
+                rows = []
+                for item in inputs:
+                    embedding = self.model.embed(
+                        texts=[item.get("text")],
+                        images=[item.get("image")],
+                        instruction=self.query_prompt or None,
+                        is_query=True,
+                    )
+                    rows.append(embedding[0])
+            elif hasattr(self.model, "get_fused_embeddings"):
+                texts = [item.get("text") for item in inputs]
+                images = [item.get("image") for item in inputs]
+                rows = self.model.get_fused_embeddings(
+                    texts=texts,
+                    images=images,
+                    instruction=self.query_prompt or None,
+                    show_progress_bar=False,
+                )
+            else:  # pragma: no cover
+                raise EmbeddingConfigurationError("Unsupported local GME-Qwen2-VL backend")
+        elif hasattr(self.model, "encode"):
+            rows = self.model.encode(inputs, convert_to_numpy=False)
+        elif hasattr(self.model, "get_fused_embeddings"):
+            texts = [item.get("text") for item in inputs]
+            images = [item.get("image") for item in inputs]
+            rows = self.model.get_fused_embeddings(
+                texts=texts,
+                images=images,
+                instruction=self.query_prompt or None,
+                show_progress_bar=False,
+            )
+        else:  # pragma: no cover
+            raise EmbeddingConfigurationError("Unsupported GME-Qwen2-VL model backend")
+        normalized_rows: list[list[float]] = []
+        for row in rows:
+            normalized_rows.append([_to_float(value) for value in row])
+        return normalized_rows
+
+
+class Qwen3VLEmbeddingProvider:
+    """基于本地 Qwen3-VL-Embedding 的多模态 embedding provider。"""
+
+    def __init__(
+        self,
+        *,
+        model: Any,
+        model_name: str,
+        device: str = "cpu",
+        query_prompt: str = "",
+        batch_size: int = 2,
+    ) -> None:
+        self.model = model
+        self.model_name = model_name
+        self.device = device
+        self.query_prompt = query_prompt.strip()
+        self.batch_size = max(int(batch_size), 1)
+
+    def embed_documents(self, texts: list[str]) -> list[list[float]]:
+        if not texts:
+            return []
+        return self._encode([{"text": text} for text in texts])
+
+    def embed_query(self, text: str) -> list[float]:
+        return self._encode(
+            [{"text": text.strip()}],
+            prompt=self.query_prompt or None,
+        )[0]
+
+    def embed_items(self, items: list[EmbeddingInput]) -> list[list[float]]:
+        encoded_inputs = [self._item_to_model_input(item) for item in items]
+        return self._encode(encoded_inputs)
+
+    def _item_to_model_input(self, item: EmbeddingInput) -> dict[str, str]:
+        payload: dict[str, str] = {}
+        if item.text.strip():
+            payload["text"] = item.text
+        if item.modality in {"image", "figure", "chart"} and item.image_path.strip():
+            payload["image"] = item.image_path
+        if not payload:
+            payload["text"] = ""
+        return payload
+
+    def _encode(
+        self,
+        inputs: list[dict[str, str]],
+        *,
+        prompt: str | None = None,
+    ) -> list[list[float]]:
+        if hasattr(self.model, "process"):
+            rows = []
+            for start in range(0, len(inputs), self.batch_size):
+                batch = inputs[start:start + self.batch_size]
+                encoded_inputs = []
+                for item in batch:
+                    encoded_inputs.append(
+                        {
+                            "text": item.get("text") or None,
+                            "image": item.get("image") or None,
+                            "instruction": prompt or None,
+                        }
+                    )
+                batch_rows = self.model.process(encoded_inputs)
+                rows.extend(batch_rows)
+        elif hasattr(self.model, "encode"):
+            kwargs: dict[str, Any] = {"convert_to_numpy": False}
+            if prompt:
+                kwargs["prompt"] = prompt
+            rows = self.model.encode(inputs, **kwargs)
+        else:  # pragma: no cover
+            raise EmbeddingConfigurationError("Unsupported Qwen3-VL-Embedding model backend")
+        normalized_rows: list[list[float]] = []
+        for row in rows:
+            normalized_rows.append([_to_float(value) for value in row])
+        return normalized_rows
+
 
 def build_embedding_provider_from_env(*, env: dict[str, str] | None = None) -> EmbeddingProvider:
     """从环境变量构建 embedding provider。
@@ -62,6 +230,10 @@ def build_embedding_provider_from_env(*, env: dict[str, str] | None = None) -> E
     # 否则测试、评测脚本和真实运行会共享本地 `.env` 污染，导致结果不可复现。
     source = env if env is not None else os.environ
     provider_name = (source.get("ZHISHU_EMBEDDING_PROVIDER", "openai") or "openai").strip().lower()
+    if provider_name == "gme_qwen2_vl":
+        return _build_gme_qwen2_vl_provider(source)
+    if provider_name in {"qwen3_vl", "qwen3_vl_embedding"}:
+        return _build_qwen3_vl_provider(source)
     if provider_name != "openai":
         raise EmbeddingConfigurationError(
             f"Unsupported ZHISHU_EMBEDDING_PROVIDER '{provider_name}'"
@@ -124,3 +296,130 @@ def build_embedding_provider_from_env(*, env: dict[str, str] | None = None) -> E
         model=model,
         batch_size=10 if is_dashscope else 32,
     )
+
+
+def _build_gme_qwen2_vl_provider(source: dict[str, str] | os._Environ[str]) -> EmbeddingProvider:
+    model_name = (
+        source.get("ZHISHU_GME_MODEL_NAME")
+        or source.get("ZHISHU_EMBEDDING_MODEL")
+        or "Alibaba-NLP/gme-Qwen2-VL-2B-Instruct"
+    ).strip()
+    if not model_name:
+        raise EmbeddingConfigurationError("Missing ZHISHU_GME_MODEL_NAME for GME-Qwen2-VL embeddings")
+    _ensure_hf_module_cache(source)
+    sentence_transformer_cls = _load_sentence_transformer()
+    device = (source.get("ZHISHU_GME_DEVICE") or "cpu").strip() or "cpu"
+    query_prompt = (source.get("ZHISHU_GME_QUERY_PROMPT") or "").strip()
+    if os.path.isdir(model_name):
+        model_dir = os.path.abspath(model_name)
+        if model_dir not in sys.path:
+            sys.path.insert(0, model_dir)
+    try:
+        model = _build_sentence_transformer_gme_model(
+            sentence_transformer_cls=sentence_transformer_cls,
+            model_name=model_name,
+            device=device,
+        )
+        backend = "sentence_transformer"
+    except TypeError as exc:
+        if "cache_dir" not in str(exc):
+            raise
+        local_gme_cls = _load_local_gme_qwen2_vl_class(model_name)
+        model = local_gme_cls(model_path=model_name, device=device)
+        backend = "local_gme_qwen2_vl"
+    return GMEQwen2VLEmbeddingProvider(
+        model=model,
+        model_name=model_name,
+        device=device,
+        query_prompt=query_prompt,
+        backend=backend,
+    )
+
+
+def _build_qwen3_vl_provider(source: dict[str, str] | os._Environ[str]) -> EmbeddingProvider:
+    model_name = (
+        source.get("ZHISHU_QWEN3_VL_MODEL_NAME")
+        or source.get("ZHISHU_EMBEDDING_MODEL")
+        or "Qwen/Qwen3-VL-Embedding-2B"
+    ).strip()
+    if not model_name:
+        raise EmbeddingConfigurationError("Missing ZHISHU_QWEN3_VL_MODEL_NAME for Qwen3-VL embeddings")
+    _ensure_hf_module_cache(source)
+    device = (source.get("ZHISHU_QWEN3_VL_DEVICE") or "cpu").strip() or "cpu"
+    query_prompt = (source.get("ZHISHU_QWEN3_VL_QUERY_PROMPT") or "").strip()
+    batch_size = int((source.get("ZHISHU_QWEN3_VL_BATCH_SIZE") or "2").strip() or "2")
+    qwen3_embedder_cls = _load_qwen3_vl_embedder_class(model_name)
+    model = qwen3_embedder_cls(model_name_or_path=model_name)
+    return Qwen3VLEmbeddingProvider(
+        model=model,
+        model_name=model_name,
+        device=device,
+        query_prompt=query_prompt,
+        batch_size=batch_size,
+    )
+
+
+def _load_sentence_transformer():
+    try:
+        from sentence_transformers import SentenceTransformer
+    except ImportError as exc:  # pragma: no cover
+        raise EmbeddingConfigurationError(
+            "sentence-transformers is required for GME-Qwen2-VL embeddings"
+        ) from exc
+    return SentenceTransformer
+
+
+def _build_sentence_transformer_gme_model(*, sentence_transformer_cls, model_name: str, device: str):
+    return sentence_transformer_cls(model_name, trust_remote_code=True, device=device)
+
+
+def _load_local_gme_qwen2_vl_class(model_dir: str):
+    try:
+        from gme_inference import GmeQwen2VL
+    except ImportError as exc:  # pragma: no cover
+        raise EmbeddingConfigurationError(
+            f"Failed to import local GME-Qwen2-VL loader from {model_dir}"
+        ) from exc
+    return GmeQwen2VL
+
+
+def _load_qwen3_vl_embedder_class(model_dir: str):
+    if os.path.isdir(model_dir):
+        scripts_dir = Path(model_dir) / "scripts"
+        if not scripts_dir.exists():
+            raise EmbeddingConfigurationError(
+                f"Missing scripts directory for Qwen3-VL embedder in {model_dir}"
+            )
+        scripts_path = str(scripts_dir.resolve())
+        if scripts_path not in sys.path:
+            sys.path.insert(0, scripts_path)
+    try:
+        from qwen3_vl_embedding import Qwen3VLEmbedder
+    except ImportError as exc:  # pragma: no cover
+        raise EmbeddingConfigurationError(
+            f"Failed to import Qwen3VLEmbedder from {model_dir}"
+        ) from exc
+    return Qwen3VLEmbedder
+
+
+def _to_float(value: Any) -> float:
+    if hasattr(value, "item"):
+        return float(value.item())
+    return float(value)
+
+
+def _ensure_hf_module_cache(source: dict[str, str] | os._Environ[str]) -> None:
+    hf_home = (source.get("HF_HOME") or "").strip()
+    if not hf_home:
+        hf_home = str(Path("/tmp/zhishu_hf_home").resolve())
+        os.environ.setdefault("HF_HOME", hf_home)
+    Path(hf_home).mkdir(parents=True, exist_ok=True)
+
+    module_cache = (
+        source.get("HF_MODULES_CACHE")
+        or source.get("TRANSFORMERS_DYNAMIC_MODULE_PATH")
+        or str(Path(hf_home) / "modules")
+    ).strip()
+    os.environ.setdefault("HF_MODULES_CACHE", module_cache)
+    os.environ.setdefault("TRANSFORMERS_DYNAMIC_MODULE_PATH", module_cache)
+    Path(module_cache).mkdir(parents=True, exist_ok=True)

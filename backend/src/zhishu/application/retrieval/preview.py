@@ -7,7 +7,9 @@ from collections import Counter
 from dataclasses import asdict
 from typing import Any, Literal, Protocol
 
-from zhishu.application.retrieval.query_processing import analyze_query, rerank_candidates
+from zhishu.application.retrieval.query_processing import analyze_query
+from zhishu.application.retrieval.query_enhancers import QueryEnhancer
+from zhishu.application.retrieval.rerankers import HeuristicReranker, Reranker
 from zhishu.domain.chunks import Chunk
 from zhishu.infrastructure.embeddings import EmbeddingProvider
 from zhishu.infrastructure.storage.file_store import FileStore
@@ -62,11 +64,20 @@ def preview_kb_retrieval(
     retrieval_mode: RetrievalMode = "milvus",
     embedding_provider: EmbeddingProvider | None = None,
     vector_store: RetrievalVectorStore | None = None,
+    query_enhancer: QueryEnhancer | None = None,
+    reranker: Reranker | None = None,
     fallback_reason: str | None = None,
 ) -> dict[str, Any]:
     """retrieve-preview 调试入口。"""
-
-    query_analysis = analyze_query(query)
+    enhancement = query_enhancer.enhance(query=query) if query_enhancer is not None else None
+    effective_query = _effective_query(query=query, enhancement=enhancement)
+    query_analysis = analyze_query(effective_query)
+    if enhancement:
+        query_analysis["original_query"] = query
+        query_analysis["rewritten_query"] = effective_query
+        query_analysis["llm_rewritten_query"] = enhancement.get("rewritten_query", query)
+        query_analysis["query_type"] = enhancement.get("query_type", "general")
+        query_analysis["expansion_terms"] = list(enhancement.get("expansion_terms") or [])
     normalized_tags = _normalize_list(tags)
     normalized_source_ids = _normalize_list(source_ids)
     effective_top_k = max(top_k, 1)
@@ -83,6 +94,7 @@ def preview_kb_retrieval(
             source_ids=normalized_source_ids,
             embedding_provider=embedding_provider,
             vector_store=vector_store,
+            reranker=reranker,
         )
 
     return _preview_lexical_retrieval(
@@ -95,6 +107,7 @@ def preview_kb_retrieval(
         source_ids=normalized_source_ids,
         requested_mode=retrieval_mode,
         fallback_reason=fallback_reason,
+        reranker=reranker,
     )
 
 
@@ -110,6 +123,8 @@ def preview_space_retrieval(
     retrieval_mode: RetrievalMode = "milvus",
     embedding_provider: EmbeddingProvider | None = None,
     vector_store: RetrievalVectorStore | None = None,
+    query_enhancer: QueryEnhancer | None = None,
+    reranker: Reranker | None = None,
     fallback_reason: str | None = None,
 ) -> dict[str, Any]:
     normalized_kb_ids = _resolve_space_kb_ids(store=store, space_id=space_id, kb_ids=kb_ids)
@@ -147,6 +162,8 @@ def preview_space_retrieval(
             retrieval_mode=retrieval_mode,
             embedding_provider=embedding_provider,
             vector_store=vector_store,
+            query_enhancer=query_enhancer,
+            reranker=reranker,
             fallback_reason=fallback_reason,
         )
         for kb_id in normalized_kb_ids
@@ -208,7 +225,9 @@ def _preview_lexical_retrieval(
     source_ids: list[str],
     requested_mode: RetrievalMode,
     fallback_reason: str | None,
+    reranker: Reranker | None,
 ) -> dict[str, Any]:
+    active_reranker = reranker or HeuristicReranker()
     candidate_sources = []
     for source in store.list_sources(kb_id=kb_id):
         if source_ids and source.source_id not in source_ids:
@@ -226,8 +245,17 @@ def _preview_lexical_retrieval(
         for chunk in chunks
         if (score := _lexical_score(query=query_analysis["rewritten_query"], chunk=chunk)) > 0
     ]
+    sparse_hits = _expand_related_media_hits(
+        query=str(query_analysis.get("rewritten_query", query) or query),
+        candidates=sparse_hits,
+        all_chunks=chunks,
+    )
     sparse_hits.sort(key=lambda item: item["score"], reverse=True)
-    sparse_hits = sparse_hits[:top_k]
+    sparse_hits = active_reranker.rerank(
+        query=str(query_analysis.get("rewritten_query", query) or query),
+        query_keywords=list(query_analysis.get("keywords") or _query_tokens(str(query_analysis.get("rewritten_query", query) or query))),
+        candidates=sparse_hits,
+    )[:top_k]
 
     index: dict[str, Any] = {
         "mode": "local_lexical_preview",
@@ -263,7 +291,9 @@ def _preview_milvus_retrieval(
     source_ids: list[str],
     embedding_provider: EmbeddingProvider,
     vector_store: RetrievalVectorStore,
+    reranker: Reranker | None,
 ) -> dict[str, Any]:
+    active_reranker = reranker or HeuristicReranker()
     rewritten_query = str(query_analysis.get("rewritten_query", query) or query)
     query_tokens = list(query_analysis.get("keywords") or _query_tokens(rewritten_query))
     query_vector = embedding_provider.embed_query(rewritten_query)
@@ -355,7 +385,12 @@ def _preview_milvus_retrieval(
         for candidate in fused_candidates
         if float(candidate.get("score", 0.0) or 0.0) >= DEFAULT_SIMILARITY_THRESHOLD
     ]
-    reranked_candidates = rerank_candidates(
+    filtered_candidates = _expand_related_media_hits(
+        query=rewritten_query,
+        candidates=filtered_candidates,
+        all_chunks=candidate_chunks,
+    )
+    reranked_candidates = active_reranker.rerank(
         query=rewritten_query,
         query_keywords=query_tokens,
         candidates=filtered_candidates,
@@ -457,6 +492,14 @@ def _base_response(
 
 def _normalize_list(values: list[str] | None) -> list[str]:
     return [value.strip() for value in values or [] if value.strip()]
+
+
+def _effective_query(*, query: str, enhancement: dict[str, Any] | None) -> str:
+    if not enhancement:
+        return query
+    original = " ".join((query or "").split()).strip() or query
+    rewritten = " ".join(str(enhancement.get("rewritten_query") or "").split()).strip()
+    return rewritten or original
 
 
 def _resolve_space_kb_ids(
@@ -604,6 +647,11 @@ def _candidate_payload(
     payload["term_similarity"] = float(term_similarity)
     payload["vector_similarity"] = float(vector_similarity)
     payload["snippet"] = chunk.text[:220]
+    payload["modality"] = str(
+        payload.get("metadata", {}).get("modality")
+        or payload.get("metadata", {}).get("doc_type")
+        or "text"
+    )
     return payload
 
 
@@ -626,6 +674,12 @@ def _row_candidate(
     payload["term_similarity"] = float(term_similarity)
     payload["vector_similarity"] = float(vector_similarity)
     payload["snippet"] = str(payload.get("text") or "")[:220]
+    payload["modality"] = str(
+        payload.get("metadata", {}).get("modality")
+        or payload.get("metadata", {}).get("doc_type")
+        or row.get("modality")
+        or "text"
+    )
     return payload
 
 
@@ -711,6 +765,12 @@ def _row_to_payload(
             )
         ),
         "mom_id": mom_id,
+        "modality": str(
+            row.get("modality")
+            or normalized_metadata.get("modality")
+            or normalized_metadata.get("doc_type")
+            or "text"
+        ),
         "metadata": normalized_metadata,
     }
 
@@ -790,6 +850,81 @@ def _build_fused_candidates(
         base["vector_similarity"] = float(vector_similarity)
         candidates.append(base)
     return candidates
+
+
+def _expand_related_media_hits(
+    *,
+    query: str,
+    candidates: list[dict[str, Any]],
+    all_chunks: list[Chunk],
+) -> list[dict[str, Any]]:
+    if not _is_media_intent_query(query):
+        return candidates
+
+    chunk_by_id = {chunk.chunk_id: chunk for chunk in all_chunks}
+    seen_ids = {str(candidate.get("chunk_id") or "") for candidate in candidates}
+    expanded = list(candidates)
+
+    for candidate in candidates:
+        if not _candidate_mentions_media_anchor(candidate):
+            continue
+        source_id = str(candidate.get("source_id") or "")
+        page_no = int(candidate.get("page_no", -1) or -1)
+        base_score = float(candidate.get("score", 0.0) or 0.0)
+        for chunk in all_chunks:
+            if chunk.chunk_id in seen_ids:
+                continue
+            if chunk.source_id != source_id:
+                continue
+            if not _is_media_chunk(chunk):
+                continue
+            if page_no >= 0 and chunk.page_no is not None and abs(int(chunk.page_no) - page_no) > 1:
+                continue
+            payload = _candidate_payload(
+                chunk=chunk,
+                score=max(base_score - 0.04, 0.0),
+                term_similarity=max(float(candidate.get("term_similarity", 0.0) or 0.0) * 0.8, 0.0),
+                vector_similarity=max(float(candidate.get("vector_similarity", 0.0) or 0.0), 0.0),
+            )
+            payload["metadata"] = dict(chunk_by_id[chunk.chunk_id].metadata)
+            payload["related_media_hint"] = {
+                "from_chunk_id": str(candidate.get("chunk_id") or ""),
+                "from_page_no": page_no,
+            }
+            expanded.append(payload)
+            seen_ids.add(chunk.chunk_id)
+    return expanded
+
+
+def _is_media_intent_query(query: str) -> bool:
+    lowered = (query or "").strip().lower()
+    if not lowered:
+        return False
+    markers = (
+        "figure",
+        "fig.",
+        "chart",
+        "diagram",
+        "table",
+        "image",
+        "illustrate",
+        "illustrates",
+        "show me",
+        "shown in",
+    )
+    if any(marker in lowered for marker in markers):
+        return True
+    return any(token in query for token in ("图", "图片", "图表", "表", "表格", "示意图", "展示"))
+
+
+def _candidate_mentions_media_anchor(candidate: dict[str, Any]) -> bool:
+    text = str(candidate.get("text") or candidate.get("snippet") or "").lower()
+    return any(marker in text for marker in ("figure ", "figure.", "figure:", "fig.", "table ", "chart "))
+
+
+def _is_media_chunk(chunk: Chunk) -> bool:
+    doc_type = str(chunk.metadata.get("doc_type") or chunk.metadata.get("modality") or "").lower()
+    return doc_type in {"image", "table", "figure", "chart"} or bool(chunk.metadata.get("asset_refs"))
 
 
 def _bm25_score(
@@ -896,6 +1031,11 @@ def _preview_hit(*, chunk: Chunk, score: float, explanation: str) -> dict[str, A
     payload["similarity"] = round(score, 4)
     payload["snippet"] = chunk.text[:220]
     payload["explanation"] = explanation
+    payload["modality"] = str(
+        payload.get("metadata", {}).get("modality")
+        or payload.get("metadata", {}).get("doc_type")
+        or "text"
+    )
     return payload
 
 
@@ -910,6 +1050,14 @@ def _milvus_hit(*, hit: dict[str, Any], explanation: str) -> dict[str, Any]:
     payload.setdefault("block_ids", [])
     payload.setdefault("tags", [])
     payload.setdefault("metadata", {})
+    payload.setdefault(
+        "modality",
+        str(
+            payload.get("metadata", {}).get("modality")
+            or payload.get("metadata", {}).get("doc_type")
+            or "text"
+        ),
+    )
     return payload
 
 

@@ -2,7 +2,18 @@
 
 from __future__ import annotations
 
-from typing import Protocol, runtime_checkable
+from dataclasses import dataclass, field
+from typing import Any, Protocol, runtime_checkable
+
+
+@dataclass(slots=True)
+class EmbeddingInput:
+    modality: str
+    text: str = ""
+    image_path: str = ""
+    metadata: dict[str, Any] = field(default_factory=dict)
+    chunk_id: str = ""
+    source_id: str = ""
 
 
 @runtime_checkable
@@ -14,3 +25,6 @@ class EmbeddingProvider(Protocol):
 
     def embed_query(self, text: str) -> list[float]:
         """向量化用户查询。"""
+
+    def embed_items(self, items: list[EmbeddingInput]) -> list[list[float]]:
+        """批量向量化带模态信息的检索项。"""

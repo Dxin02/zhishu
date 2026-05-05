@@ -26,6 +26,7 @@ dependencies = [
 [project.optional-dependencies]
 retrieval = [
   "pymilvus>=2.5",
+  "sentence-transformers>=3.0",
 ]
 dev = [
   "pytest>=8.1",

@@ -66,6 +66,13 @@ def rerank_candidates(
             query=query,
             section_path=candidate.get("section_path", []),
         )
+        media_bonus = _media_bonus(
+            query=query,
+            text=text,
+            section_path=candidate.get("section_path", []),
+            metadata=metadata,
+        )
+        related_media_bonus = _related_media_bonus(candidate)
         structure_penalty = _structure_penalty(
             query=query,
             text=text,
@@ -78,6 +85,8 @@ def rerank_candidates(
             + child_bonus
             + path_bonus
             + section_prior
+            + media_bonus
+            + related_media_bonus
             + structure_penalty
             + min(keyword_hits, 6) * 0.015
             - rank * 0.0001
@@ -91,6 +100,8 @@ def rerank_candidates(
             "path_bonus": round(path_bonus, 4),
             "child_bonus": round(child_bonus, 4),
             "section_prior": round(section_prior, 4),
+            "media_bonus": round(media_bonus, 4),
+            "related_media_bonus": round(related_media_bonus, 4),
             "structure_penalty": round(structure_penalty, 4),
         }
         reranked.append(payload)
@@ -211,9 +222,14 @@ def _section_prior(*, query: str, section_path: list[str] | Any) -> float:
     bonus = 0.0
     if _is_problem_query(query):
         if any(token in joined for token in ("abstract", "introduction", "background", "motivation", "overview")):
-            bonus += 0.18
+            bonus += 0.24
         if "conclusion" in joined:
             bonus += 0.04
+        if any(
+            token in joined
+            for token in ("experiment", "experiments", "ablation", "benchmark", "training", "results", "appendix")
+        ):
+            bonus -= 0.2
     elif any(token in joined for token in ("abstract", "introduction", "conclusion", "overview")):
         bonus += 0.14
     if any(token in joined for token in ("references", "acknowledgements", "appendix")):
@@ -263,6 +279,57 @@ def _structure_penalty(*, query: str, text: str, section_path: list[str] | Any) 
     return penalty
 
 
+def _media_bonus(
+    *,
+    query: str,
+    text: str,
+    section_path: list[str] | Any,
+    metadata: dict[str, Any],
+) -> float:
+    if not _is_media_intent_query(query):
+        return 0.0
+
+    modality = str(
+        metadata.get("modality")
+        or metadata.get("doc_type")
+        or metadata.get("media_block_type")
+        or ""
+    ).lower()
+    asset_refs = metadata.get("asset_refs") or []
+    joined_path = " ".join(str(item) for item in section_path or []).lower()
+    lowered_text = (text or "").lower()
+
+    bonus = 0.0
+    is_media_chunk = modality in {"image", "table", "figure", "chart"} or bool(asset_refs)
+    if is_media_chunk:
+        bonus += 0.32
+    if _query_targets_figure(query) and (
+        modality in {"image", "figure", "chart"} or "figure" in joined_path
+    ):
+        bonus += 0.3
+    if _query_targets_table(query) and modality == "table":
+        bonus += 0.2
+    if _query_targets_chart(query) and modality in {"image", "figure", "chart"}:
+        bonus += 0.14
+    if _query_targets_illustration(query) and is_media_chunk:
+        bonus += 0.16
+    if not is_media_chunk and any(
+        marker in lowered_text for marker in ("figure ", "figure.", "figure:", "table ", "chart ")
+    ):
+        if _query_targets_figure(query) or _query_targets_table(query) or _query_targets_chart(query):
+            bonus -= 1.0
+        elif _is_explanatory_query(query):
+            bonus -= 0.08
+    return bonus
+
+
+def _related_media_bonus(candidate: dict[str, Any]) -> float:
+    hint = candidate.get("related_media_hint")
+    if isinstance(hint, dict) and hint.get("from_chunk_id"):
+        return 0.55
+    return 0.0
+
+
 def _is_problem_query(query: str) -> bool:
     lowered = (query or "").strip().lower()
     if not lowered:
@@ -293,3 +360,47 @@ def _is_explanatory_query(query: str) -> bool:
     if lowered.startswith(prefixes):
         return True
     return any(token in query for token in ("什么", "为什么", "关系", "局限", "问题"))
+
+
+def _is_media_intent_query(query: str) -> bool:
+    lowered = (query or "").strip().lower()
+    if not lowered:
+        return False
+    media_markers = (
+        "figure",
+        "fig.",
+        "chart",
+        "diagram",
+        "table",
+        "image",
+        "illustrate",
+        "illustrates",
+        "shown in",
+        "show me",
+        "compare by",
+    )
+    if any(marker in lowered for marker in media_markers):
+        return True
+    return any(token in query for token in ("图", "图片", "图表", "表", "表格", "示意图", "展示"))
+
+
+def _query_targets_figure(query: str) -> bool:
+    lowered = (query or "").strip().lower()
+    return "figure" in lowered or "fig." in lowered or any(token in query for token in ("图", "示意图"))
+
+
+def _query_targets_table(query: str) -> bool:
+    lowered = (query or "").strip().lower()
+    return "table" in lowered or any(token in query for token in ("表", "表格"))
+
+
+def _query_targets_chart(query: str) -> bool:
+    lowered = (query or "").strip().lower()
+    return "chart" in lowered or "diagram" in lowered or any(token in query for token in ("图表",))
+
+
+def _query_targets_illustration(query: str) -> bool:
+    lowered = (query or "").strip().lower()
+    return any(marker in lowered for marker in ("illustrate", "illustrates", "show", "shows")) or any(
+        token in query for token in ("展示", "说明", "示意")
+    )

@@ -12,6 +12,8 @@ from zhishu.api.dependencies import (
     get_embedding_provider,
     get_file_store,
     get_pdf_parser,
+    get_query_enhancer,
+    get_reranker,
     get_vector_store,
 )
 from zhishu.api.routes.chat import _sse_event
@@ -133,6 +135,8 @@ async def workspace_retrieve_preview(
         try:
             embedding_provider = _resolve_dependency(request, get_embedding_provider)
             vector_store = _resolve_dependency(request, get_vector_store)
+            query_enhancer = _resolve_dependency(request, get_query_enhancer)
+            reranker = _resolve_dependency(request, get_reranker)
             return _public_preview_response(
                 preview_space_retrieval(
                     store=store,
@@ -143,6 +147,8 @@ async def workspace_retrieve_preview(
                     retrieval_mode="milvus",
                     embedding_provider=embedding_provider,
                     vector_store=vector_store,
+                    query_enhancer=query_enhancer,
+                    reranker=reranker,
                 )
             )
         except Exception as exc:
@@ -159,6 +165,8 @@ async def workspace_retrieve_preview(
                     query=payload.query,
                     top_k=payload.top_k,
                     retrieval_mode="auto",
+                    query_enhancer=_resolve_dependency(request, get_query_enhancer),
+                    reranker=_resolve_dependency(request, get_reranker),
                     fallback_reason=str(exc),
                 )
             )
@@ -171,6 +179,8 @@ async def workspace_retrieve_preview(
             query=payload.query,
             top_k=payload.top_k,
             retrieval_mode=payload.retrieval_mode,
+            query_enhancer=_resolve_dependency(request, get_query_enhancer),
+            reranker=_resolve_dependency(request, get_reranker),
         )
     )
 
