@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import asyncio
+import json
 from dataclasses import asdict
 from typing import Any, Literal
 
@@ -25,14 +26,19 @@ from zhishu.api.routes.sources import (
 )
 from zhishu.api.routes.spaces import _kb_response
 from zhishu.api.schemas import (
+    ChatSessionUpdateRequest,
     ChatSessionDetailResponse,
     ChatSessionResponse,
     ChunkResponse,
+    SourceResponse,
     SpaceResponse,
     WorkspaceChatRequest,
     WorkspaceOverviewResponse,
+    WorkspacePdfUploadItemResponse,
+    WorkspacePdfUploadResponse,
     WorkspaceRetrievePreviewRequest,
     WorkspaceSourceDetailResponse,
+    SourceUpdateRequest,
 )
 from zhishu.application.chat.space_chat import (
     chat_in_space,
@@ -58,68 +64,117 @@ async def get_workspace_overview(
     space = store.get_space(space_id)
     if space is None:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Space not found")
+    return _workspace_overview_response(space_id=space_id, store=store)
+
+
+def _workspace_overview_response(
+    *,
+    space_id: str,
+    store: FileStore,
+) -> WorkspaceOverviewResponse:
+    space = store.get_space(space_id)
+    if space is None:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Space not found")
     default_kb = store.get_default_kb(space_id)
     return WorkspaceOverviewResponse(
         space=SpaceResponse(
             **asdict(space),
             default_kb=_kb_response(default_kb) if default_kb else None,
         ),
-        sources=[_source_response(source) for source in store.list_sources(space_id=space_id)],
+        sources=[_source_response(source, store=store) for source in store.list_sources(space_id=space_id)],
         sessions=[ChatSessionResponse(**session) for session in list_space_chat_sessions(store=store, space_id=space_id)],
     )
 
 
 @router.post(
     "/workspaces/{space_id}/sources/upload-pdf",
-    response_model=WorkspaceOverviewResponse,
+    response_model=WorkspacePdfUploadResponse,
     status_code=status.HTTP_201_CREATED,
 )
 async def workspace_upload_pdf(
     space_id: str,
-    title: str = Form(...),
-    parser_id: Literal["naive", "book", "paper"] = Form(default="naive"),
-    file: UploadFile = File(...),
+    upload_manifest: str | None = Form(default=None),
+    titles: list[str] | None = Form(default=None),
+    parser_id: Literal["naive", "book", "paper"] | None = Form(default=None),
+    files: list[UploadFile] = File(...),
     store: FileStore = Depends(get_file_store),
     pdf_parser=Depends(get_pdf_parser),
     embedding_provider: EmbeddingProvider = Depends(get_embedding_provider),
     vector_store: MilvusAdapter = Depends(get_vector_store),
-) -> WorkspaceOverviewResponse:
+) -> WorkspacePdfUploadResponse:
     space = store.get_space(space_id)
     if space is None:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Space not found")
     default_kb = store.get_default_kb(space_id)
     if default_kb is None:
         raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail="Space has no default KB")
-    if not title.strip():
-        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Title is required")
-    if parser_id not in {"naive", "book", "paper"}:
-        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Invalid parser_id")
-    if not _looks_like_pdf(file):
-        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Uploaded file must be a PDF")
-
-    upload_path = await _save_uploaded_pdf(store=store, kb_id=default_kb.kb_id, upload=file)
-    try:
-        _source, _job = run_source_import(
-            store=store,
-            space_id=default_kb.space_id,
-            kb_id=default_kb.kb_id,
-            source_type=SourceType.PDF,
-            title=title.strip(),
-            uri=str(upload_path),
-            parser_id=parser_id,
-            metadata={
-                "uploaded_from": "workspace_api",
-                "original_filename": file.filename or upload_path.name,
-            },
-            pdf_parser=pdf_parser,
-            embedding_provider=embedding_provider,
-            vector_store=vector_store,
+    normalized_parser_id, uploads = _normalize_workspace_pdf_uploads(
+        files=files,
+        titles=titles,
+        parser_id=parser_id,
+        upload_manifest=upload_manifest,
+    )
+    invalid_filenames = [upload.filename or "unnamed.pdf" for upload, _ in uploads if not _looks_like_pdf(upload)]
+    if invalid_filenames:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail=f"Uploaded files must be PDFs: {', '.join(invalid_filenames)}",
         )
-    except ValueError as exc:
-        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(exc)) from exc
-    except RuntimeError as exc:
-        raise HTTPException(status_code=status.HTTP_502_BAD_GATEWAY, detail=str(exc)) from exc
-    return await get_workspace_overview(space_id=space_id, store=store)
+
+    uploaded: list[WorkspacePdfUploadItemResponse] = []
+    failed: list[WorkspacePdfUploadItemResponse] = []
+    for upload, resolved_title in uploads:
+        upload_path = await _save_uploaded_pdf(store=store, kb_id=default_kb.kb_id, upload=upload)
+        filename = upload.filename or upload_path.name
+        try:
+            source, _job = run_source_import(
+                store=store,
+                space_id=default_kb.space_id,
+                kb_id=default_kb.kb_id,
+                source_type=SourceType.PDF,
+                title=resolved_title,
+                uri=str(upload_path),
+                parser_id=normalized_parser_id,
+                metadata={
+                    "uploaded_from": "workspace_api",
+                    "original_filename": filename,
+                },
+                pdf_parser=pdf_parser,
+                embedding_provider=embedding_provider,
+                vector_store=vector_store,
+            )
+        except ValueError as exc:
+            failed.append(
+                WorkspacePdfUploadItemResponse(
+                    filename=filename,
+                    title=resolved_title,
+                    error=str(exc),
+                )
+            )
+        except RuntimeError as exc:
+            failed.append(
+                WorkspacePdfUploadItemResponse(
+                    filename=filename,
+                    title=resolved_title,
+                    error=str(exc),
+                )
+            )
+        else:
+            uploaded.append(
+                WorkspacePdfUploadItemResponse(
+                    filename=filename,
+                    title=resolved_title,
+                    source_id=source.source_id,
+                )
+            )
+
+    overview = _workspace_overview_response(space_id=space_id, store=store)
+    return WorkspacePdfUploadResponse(
+        **overview.model_dump(),
+        parser_id=normalized_parser_id,
+        uploaded=uploaded,
+        failed=failed,
+    )
 
 
 @router.post("/workspaces/{space_id}/retrieve-preview")
@@ -261,6 +316,28 @@ async def get_workspace_chat_session(
     return ChatSessionDetailResponse(**detail)
 
 
+@router.patch(
+    "/workspaces/{space_id}/chat/sessions/{session_id}",
+    response_model=ChatSessionResponse,
+)
+async def update_workspace_chat_session(
+    space_id: str,
+    session_id: str,
+    payload: ChatSessionUpdateRequest,
+    store: FileStore = Depends(get_file_store),
+) -> ChatSessionResponse:
+    if store.get_space(space_id) is None:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Space not found")
+    session = store.update_space_chat_session(
+        space_id=space_id,
+        session_id=session_id,
+        title=payload.title.strip() if isinstance(payload.title, str) else None,
+    )
+    if session is None:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Session not found")
+    return ChatSessionResponse(**asdict(session))
+
+
 @router.delete(
     "/workspaces/{space_id}/chat/sessions/{session_id}",
     status_code=status.HTTP_204_NO_CONTENT,
@@ -318,6 +395,71 @@ async def get_workspace_source_detail(
         source=_source_response(source),
         chunks=[_chunk_response(chunk) for chunk in store.get_chunks(source_id)],
     )
+
+
+@router.patch(
+    "/workspaces/{space_id}/sources/{source_id}",
+    response_model=SourceResponse,
+)
+async def update_workspace_source(
+    space_id: str,
+    source_id: str,
+    payload: SourceUpdateRequest,
+    store: FileStore = Depends(get_file_store),
+) -> SourceResponse:
+    if store.get_space(space_id) is None:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Space not found")
+    source = store.get_source(source_id)
+    if source is None or source.space_id != space_id:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Source not found")
+    updated = store.update_source(
+        source_id=source_id,
+        title=payload.title.strip() if isinstance(payload.title, str) else None,
+    )
+    if updated is None:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Source not found")
+    return _source_response(updated)
+
+
+def _normalize_workspace_pdf_uploads(
+    *,
+    files: list[UploadFile],
+    titles: list[str] | None,
+    parser_id: Literal["naive", "book", "paper"] | None,
+    upload_manifest: str | None,
+) -> tuple[Literal["naive", "book", "paper"], list[tuple[UploadFile, str]]]:
+    if not files:
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="At least one PDF file is required")
+
+    if upload_manifest:
+        try:
+            manifest = json.loads(upload_manifest)
+        except json.JSONDecodeError as exc:
+            raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Invalid upload_manifest JSON") from exc
+        if not isinstance(manifest, dict):
+            raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="upload_manifest must be an object")
+        parser_value = str(manifest.get("parser_id") or "").strip().lower()
+        if parser_value not in {"naive", "book", "paper"}:
+            raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Invalid parser_id")
+        title_items = manifest.get("titles")
+        if not isinstance(title_items, list):
+            raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="upload_manifest.titles must be a list")
+        normalized_titles = [str(value).strip() for value in title_items]
+        normalized_parser_id: Literal["naive", "book", "paper"] = parser_value  # type: ignore[assignment]
+    else:
+        if parser_id not in {"naive", "book", "paper"}:
+            raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Invalid parser_id")
+        normalized_titles = [str(value).strip() for value in (titles or [])]
+        normalized_parser_id = parser_id
+
+    if len(normalized_titles) != len(files):
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="The number of titles must match the number of uploaded PDF files",
+        )
+    if any(not resolved_title for resolved_title in normalized_titles):
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Every PDF title is required")
+    return normalized_parser_id, list(zip(files, normalized_titles, strict=True))
 
 
 @router.delete(

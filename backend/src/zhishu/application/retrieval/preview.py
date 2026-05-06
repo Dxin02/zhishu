@@ -58,7 +58,7 @@ def preview_kb_retrieval(
     store: FileStore,
     kb_id: str,
     query: str,
-    top_k: int = 5,
+    top_k: int = 8,
     tags: list[str] | None = None,
     source_ids: list[str] | None = None,
     retrieval_mode: RetrievalMode = "milvus",
@@ -117,7 +117,7 @@ def preview_space_retrieval(
     space_id: str,
     kb_ids: list[str] | None,
     query: str,
-    top_k: int = 5,
+    top_k: int = 8,
     tags: list[str] | None = None,
     source_ids: list[str] | None = None,
     retrieval_mode: RetrievalMode = "milvus",
@@ -390,14 +390,13 @@ def _preview_milvus_retrieval(
         candidates=filtered_candidates,
         all_chunks=candidate_chunks,
     )
+    expanded_candidates = _expand_parent_hits(filtered_candidates, parent_by_id=parent_by_id)
     reranked_candidates = active_reranker.rerank(
         query=rewritten_query,
         query_keywords=query_tokens,
-        candidates=filtered_candidates,
+        candidates=expanded_candidates,
     )
-    page_candidates = reranked_candidates[:top_k]
-    expanded_candidates = _expand_parent_hits(page_candidates, parent_by_id=parent_by_id)
-    reranked_candidates = expanded_candidates[:top_k]
+    reranked_candidates = reranked_candidates[:top_k]
 
     dense_hits = [
         _milvus_hit(hit=hit, explanation="dense_hits 表示 Milvus 稠密向量候选。")
@@ -445,8 +444,8 @@ def _preview_milvus_retrieval(
                 "sparse_candidates": _public_payloads(sparse_candidates[:20]),
                 "fused_candidates": _public_payloads(fused_candidates[:20]),
                 "filtered_candidates": _public_payloads(filtered_candidates[:20]),
+                "expanded_candidates": _public_payloads(expanded_candidates[:20]),
                 "reranked_candidates": _public_payloads(reranked_candidates[:20]),
-                "page_candidates": _public_payloads(page_candidates[:20]),
                 "parent_child_expansions": [
                     {
                         "chunk_id": item.get("chunk_id", ""),

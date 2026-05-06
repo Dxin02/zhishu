@@ -11,6 +11,11 @@ class SpaceCreateRequest(BaseModel):
     description: str = ""
 
 
+class SpaceUpdateRequest(BaseModel):
+    name: str | None = Field(default=None, min_length=1)
+    description: str | None = None
+
+
 class KBResponse(BaseModel):
     kb_id: str
     space_id: str
@@ -54,6 +59,10 @@ class SourceImportRequest(BaseModel):
     metadata: dict[str, str] = Field(default_factory=dict)
 
 
+class SourceUpdateRequest(BaseModel):
+    title: str | None = Field(default=None, min_length=1)
+
+
 class DocumentBlockResponse(BaseModel):
     block_id: str
     block_type: str
@@ -91,7 +100,7 @@ class SourceIndexResponse(BaseModel):
 
 class RetrievePreviewRequest(BaseModel):
     query: str = Field(min_length=1)
-    top_k: int = Field(default=5, ge=1, le=20)
+    top_k: int = Field(default=8, ge=1, le=20)
     kb_ids: list[str] = Field(default_factory=list)
     tags: list[str] = Field(default_factory=list)
     source_ids: list[str] = Field(default_factory=list)
@@ -130,7 +139,7 @@ class IngestJobRetryResponse(IngestJobResponse):
 class ChatRequest(BaseModel):
     query: str = Field(min_length=1)
     session_id: str | None = None
-    top_k: int = Field(default=5, ge=1, le=20)
+    top_k: int = Field(default=8, ge=1, le=20)
     kb_ids: list[str] = Field(default_factory=list)
     tags: list[str] = Field(default_factory=list)
     source_ids: list[str] = Field(default_factory=list)
@@ -167,10 +176,27 @@ class ChatSessionDetailResponse(ChatSessionResponse):
     messages: list[ChatMessageResponse] = Field(default_factory=list)
 
 
+class ChatSessionUpdateRequest(BaseModel):
+    title: str | None = Field(default=None, min_length=1)
+
+
 class WorkspaceOverviewResponse(BaseModel):
     space: SpaceResponse
     sources: list[SourceResponse] = Field(default_factory=list)
     sessions: list[ChatSessionResponse] = Field(default_factory=list)
+
+
+class WorkspacePdfUploadItemResponse(BaseModel):
+    filename: str
+    title: str
+    source_id: str | None = None
+    error: str | None = None
+
+
+class WorkspacePdfUploadResponse(WorkspaceOverviewResponse):
+    parser_id: Literal["naive", "book", "paper"]
+    uploaded: list[WorkspacePdfUploadItemResponse] = Field(default_factory=list)
+    failed: list[WorkspacePdfUploadItemResponse] = Field(default_factory=list)
 
 
 class WorkspaceSourceDetailResponse(BaseModel):
@@ -182,13 +208,13 @@ class WorkspaceSourceDetailResponse(BaseModel):
 class WorkspaceChatRequest(BaseModel):
     query: str = Field(min_length=1)
     session_id: str | None = None
-    top_k: int = Field(default=5, ge=1, le=20)
+    top_k: int = Field(default=8, ge=1, le=20)
     retrieval_mode: Literal["lexical", "milvus", "auto"] = "milvus"
 
 
 class WorkspaceRetrievePreviewRequest(BaseModel):
     query: str = Field(min_length=1)
-    top_k: int = Field(default=5, ge=1, le=20)
+    top_k: int = Field(default=8, ge=1, le=20)
     retrieval_mode: Literal["lexical", "milvus", "auto"] = "milvus"
 
 

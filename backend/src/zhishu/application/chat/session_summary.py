@@ -48,6 +48,7 @@ class SessionSummary:
     active_entities: list[str] = field(default_factory=list)
     active_sources: list[str] = field(default_factory=list)
     last_discussed_sections: list[str] = field(default_factory=list)
+    compacted_history: list[str] = field(default_factory=list)
 
     def to_text(self) -> str:
         payload = {"schema": SUMMARY_SCHEMA, **asdict(self)}
@@ -73,6 +74,7 @@ class SessionSummary:
             active_entities=_string_list(payload.get("active_entities")),
             active_sources=_string_list(payload.get("active_sources")),
             last_discussed_sections=_string_list(payload.get("last_discussed_sections")),
+            compacted_history=_string_list(payload.get("compacted_history")),
         )
 
 
@@ -87,10 +89,14 @@ def build_session_context(
     *,
     summary_text: str,
     messages: list[ChatMessage],
-    max_messages: int = 8,
-    max_chars: int = 3600,
+    max_messages: int = 14,
+    max_chars: int = 64000,
 ) -> SessionContext:
-    summary = SessionSummary.from_text(summary_text)
+    summary = _merge_compacted_history(
+        SessionSummary.from_text(summary_text),
+        messages=messages,
+        max_messages=max_messages,
+    )
     return SessionContext(
         summary=summary,
         history=select_session_history(
@@ -105,8 +111,8 @@ def build_session_context(
 def select_session_history(
     messages: list[ChatMessage],
     *,
-    max_messages: int = 8,
-    max_chars: int = 3600,
+    max_messages: int = 14,
+    max_chars: int = 64000,
 ) -> list[dict[str, Any]]:
     selected: list[ChatMessage] = []
     total_chars = 0
@@ -213,6 +219,8 @@ def build_retrieval_hint(summary: SessionSummary) -> str:
         parts.append(f"sections: {' | '.join(summary.last_discussed_sections[:4])}")
     if summary.open_questions:
         parts.append(f"open: {' | '.join(summary.open_questions[:3])}")
+    if summary.compacted_history:
+        parts.append(f"history: {' | '.join(summary.compacted_history[:4])}")
     return "\n".join(parts)
 
 
@@ -242,7 +250,51 @@ def format_session_summary_for_prompt(summary_text: str) -> str:
     if summary.open_questions:
         lines.append("open_questions:")
         lines.extend(f"- {question}" for question in summary.open_questions[:3])
+    if summary.compacted_history:
+        lines.append("compacted_history:")
+        lines.extend(f"- {item}" for item in summary.compacted_history[:6])
     return "\n".join(lines) if lines else text
+
+
+def _merge_compacted_history(
+    summary: SessionSummary,
+    *,
+    messages: list[ChatMessage],
+    max_messages: int,
+) -> SessionSummary:
+    overflow = max(len(messages) - max_messages, 0)
+    if overflow <= 0:
+        return summary
+    compacted = _summarize_older_messages(messages[:overflow])
+    if not compacted:
+        return summary
+    return SessionSummary(
+        topic=summary.topic,
+        user_goal=summary.user_goal,
+        current_focus=summary.current_focus,
+        known_facts=summary.known_facts,
+        open_questions=summary.open_questions,
+        active_entities=_merge_unique(
+            summary.active_entities,
+            *[_extract_entities(" ".join(message.content.split()).strip()) for message in messages],
+            *[_extract_entities(item) for item in compacted],
+            max_items=10,
+        ),
+        active_sources=summary.active_sources,
+        last_discussed_sections=summary.last_discussed_sections,
+        compacted_history=_merge_unique(summary.compacted_history, compacted, max_items=8),
+    )
+
+
+def _summarize_older_messages(messages: list[ChatMessage]) -> list[str]:
+    rows: list[str] = []
+    for message in messages:
+        content = " ".join(message.content.split()).strip()
+        if not content:
+            continue
+        role = "user" if message.role == "user" else "assistant"
+        rows.append(f"{role}: {content[:160]}")
+    return rows[-8:]
 
 
 def _message_to_dict(message: ChatMessage) -> dict[str, Any]:

@@ -1,11 +1,11 @@
-import { formatChunkMeta, formatRetrieveHitMeta, formatRetrieveHitTitle } from "./helpers";
+import { formatChunkMeta, formatRetrieveHitMeta, formatRetrieveHitTitle, sourceSummary } from "./helpers";
 import type { WorkspaceLibraryPaneProps } from "./types";
 
-function TrashIcon() {
+function EditIcon() {
   return (
     <svg aria-hidden="true" className="row-icon-svg" viewBox="0 0 16 16">
       <path
-        d="M6 2.5h4l.5 1H13a.75.75 0 1 1 0 1.5h-.6l-.54 7.04A1.75 1.75 0 0 1 10.12 13.7H5.88a1.75 1.75 0 0 1-1.74-1.66L3.6 5H3a.75.75 0 0 1 0-1.5h2.5l.5-1Zm-.9 2.5.53 6.92c.01.14.12.25.25.25h4.24a.25.25 0 0 0 .25-.25L10.9 5H5.1ZM6.8 6.3c.3 0 .55.25.55.55v3.2a.55.55 0 1 1-1.1 0v-3.2c0-.3.25-.55.55-.55Zm2.4 0c.3 0 .55.25.55.55v3.2a.55.55 0 1 1-1.1 0v-3.2c0-.3.25-.55.55-.55Z"
+        d="m11.9 2.2 1.9 1.9a.9.9 0 0 1 0 1.28l-6.9 6.9-2.95.68a.5.5 0 0 1-.6-.6l.68-2.95 6.9-6.9a.9.9 0 0 1 1.28 0ZM10.8 4 5.04 9.76l-.36 1.54 1.54-.36L11.98 5.18 10.8 4Z"
         fill="currentColor"
       />
     </svg>
@@ -19,7 +19,7 @@ export function WorkspaceLibraryPane({
   chunkRefs,
   fileInputRef,
   focusedChunkId,
-  onDeleteSource,
+  onEditSource,
   onFocusRetrieveHit,
   onHandlePdfSelected,
   onRetrieveQueryChange,
@@ -42,6 +42,7 @@ export function WorkspaceLibraryPane({
       <input
         accept="application/pdf,.pdf"
         className="hidden-input"
+        multiple
         onChange={onHandlePdfSelected}
         ref={fileInputRef}
         type="file"
@@ -60,7 +61,7 @@ export function WorkspaceLibraryPane({
                 </button>
               </div>
             </div>
-            {sources.length === 0 ? <p className="muted">这个 Space 还没有资料。现在就可以上传第一份 PDF。</p> : null}
+            {sources.length === 0 ? <p className="muted">这个 Space 还没有资料。现在就可以批量上传第一组 PDF。</p> : null}
             <div className="library-source-list">
               {sources.map((source) => (
                 <div className="source-row" key={source.source_id}>
@@ -70,18 +71,21 @@ export function WorkspaceLibraryPane({
                     type="button"
                   >
                     <div>
-                      <strong>{source.title}</strong>
-                      <span>{source.status} · {source.source_type}</span>
+                      <div className="source-card-head">
+                        <strong>{source.title}</strong>
+                        <span>{source.status} · {source.source_type}</span>
+                      </div>
+                      <p className="source-card-summary">{sourceSummary(source)}</p>
                       <small>{source.metadata.original_filename || source.uri}</small>
                     </div>
                   </button>
                   <button
-                    aria-label={`删除资料 ${source.title}`}
+                    aria-label={`编辑资料 ${source.title}`}
                     className="row-icon-button"
-                    onClick={() => onDeleteSource(source.source_id)}
+                    onClick={() => onEditSource(source.source_id)}
                     type="button"
                   >
-                    <TrashIcon />
+                    <EditIcon />
                   </button>
                 </div>
               ))}

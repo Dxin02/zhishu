@@ -1,11 +1,11 @@
 import { summarizeSessionPreview } from "./helpers";
 import type { WorkspaceSidebarProps } from "./types";
 
-function TrashIcon() {
+function EditIcon() {
   return (
     <svg aria-hidden="true" className="row-icon-svg" viewBox="0 0 16 16">
       <path
-        d="M6 2.5h4l.5 1H13a.75.75 0 1 1 0 1.5h-.6l-.54 7.04A1.75 1.75 0 0 1 10.12 13.7H5.88a1.75 1.75 0 0 1-1.74-1.66L3.6 5H3a.75.75 0 0 1 0-1.5h2.5l.5-1Zm-.9 2.5.53 6.92c.01.14.12.25.25.25h4.24a.25.25 0 0 0 .25-.25L10.9 5H5.1ZM6.8 6.3c.3 0 .55.25.55.55v3.2a.55.55 0 1 1-1.1 0v-3.2c0-.3.25-.55.55-.55Zm2.4 0c.3 0 .55.25.55.55v3.2a.55.55 0 1 1-1.1 0v-3.2c0-.3.25-.55.55-.55Z"
+        d="m11.9 2.2 1.9 1.9a.9.9 0 0 1 0 1.28l-6.9 6.9-2.95.68a.5.5 0 0 1-.6-.6l.68-2.95 6.9-6.9a.9.9 0 0 1 1.28 0ZM10.8 4 5.04 9.76l-.36 1.54 1.54-.36L11.98 5.18 10.8 4Z"
         fill="currentColor"
       />
     </svg>
@@ -22,8 +22,8 @@ export function WorkspaceSidebar({
   spaceForm,
   spaces,
   onCreateSpace,
-  onDeleteSession,
-  onDeleteSpace,
+  onEditSession,
+  onEditSpace,
   onSelectDirectMode,
   onSelectSession,
   onSelectSpace,
@@ -91,13 +91,13 @@ export function WorkspaceSidebar({
                   <small>{space.description || "已自动附带默认知识库"}</small>
                 </button>
                 <button
-                  aria-label={`删除 ${space.name}`}
+                  aria-label={`编辑 ${space.name}`}
                   className="row-icon-button"
                   disabled={busy === "delete-space"}
-                  onClick={() => onDeleteSpace(space.space_id)}
+                  onClick={() => onEditSpace(space.space_id)}
                   type="button"
                 >
-                  <TrashIcon />
+                  <EditIcon />
                 </button>
               </div>
             ))}
@@ -125,13 +125,13 @@ export function WorkspaceSidebar({
                     <small>{summarizeSessionPreview(session)}</small>
                   </button>
                   <button
-                    aria-label={`删除会话 ${session.title || session.session_id}`}
+                    aria-label={`编辑会话 ${session.title || session.session_id}`}
                     className="row-icon-button"
                     disabled={busy === "delete-session"}
-                    onClick={() => onDeleteSession(session.session_id)}
+                    onClick={() => onEditSession(session.session_id)}
                     type="button"
                   >
-                    <TrashIcon />
+                    <EditIcon />
                   </button>
                 </div>
               ))}

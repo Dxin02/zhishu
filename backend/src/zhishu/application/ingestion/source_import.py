@@ -7,6 +7,7 @@ from urllib.parse import unquote, urlparse
 from zhishu.application.ingestion.chunking import build_chunks
 from zhishu.application.ingestion.markdown import normalize_markdown
 from zhishu.application.ingestion.pdf import ingest_pdf_file
+from zhishu.application.ingestion.source_summary import extract_source_summary_metadata
 from zhishu.application.ingestion.states import (
     IngestResumeAction,
     resume_action_for_stage,
@@ -210,7 +211,11 @@ def _import_markdown_or_web(
     store.save_job(job)
     # 统一把 parser / site_name / parse_path 等规范化元信息回写到 source，
     # 这样 source 列表和 job 调试不必再反查 document 才知道这份资料是怎么进来的。
-    source.metadata = {**source.metadata, **document.metadata}
+    source.metadata = {
+        **source.metadata,
+        **document.metadata,
+        **extract_source_summary_metadata(document),
+    }
     chunks = build_chunks(source=source, document=document)
     store.write_document_artifacts(source_id=source.source_id, document=document)
     store.save_chunks(source.source_id, chunks)

@@ -6,6 +6,7 @@ from pathlib import Path
 from typing import Any
 
 from zhishu.application.ingestion.chunking import build_chunks, materialize_parent_child_chunks
+from zhishu.application.ingestion.source_summary import extract_source_summary_metadata
 from zhishu.application.ingestion.states import transition_job
 from zhishu.core.time import utc_now
 from zhishu.domain.documents import DocumentBlock, NormalizedDocument
@@ -102,6 +103,10 @@ def ingest_pdf_file(
         markdown_body=str(parsed["markdown_body"]),
         blocks=parsed.get("blocks", []),
     )
+    source.metadata = {
+        **source.metadata,
+        **extract_source_summary_metadata(document),
+    }
     store.save_source(source)
     store.write_document_artifacts(source_id=source_id, document=document)
     store.save_source_assets(

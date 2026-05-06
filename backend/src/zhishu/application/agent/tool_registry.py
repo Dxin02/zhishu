@@ -12,7 +12,7 @@ class AgentToolRegistry:
         self._tools: dict[str, Any] = {}
         if tools:
             self._tools.update(tools)
-        if "retrieve_knowledge" not in self._tools:
+        if tools is None:
             self._tools["retrieve_knowledge"] = RetrieveKnowledgeTool()
 
     def register(self, tool: Any) -> None:

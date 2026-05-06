@@ -3,6 +3,7 @@ from __future__ import annotations
 import os
 from dataclasses import dataclass, field
 from enum import StrEnum
+from collections.abc import Mapping
 
 from zhishu.application.ingestion.mineru_errors import classify_mineru_error
 from zhishu.core.time import utc_now
@@ -119,9 +120,11 @@ class MinerUProviderPool:
 
 def build_provider_pool_from_env(
     *,
+    env: Mapping[str, str] | None = None,
     api_token: str | None = None,
     force_lightweight: bool | None = None,
 ) -> MinerUProviderPool:
+    source = env if env is not None else os.environ
     precise_providers: list[MinerUProviderState] = []
 
     if api_token:
@@ -133,11 +136,11 @@ def build_provider_pool_from_env(
             )
         )
     else:
-        numbered_tokens = _collect_numbered_tokens()
+        numbered_tokens = _collect_numbered_tokens(source)
         if numbered_tokens:
             precise_providers.extend(numbered_tokens)
         else:
-            single_token = os.getenv("MINERU_API_TOKEN", "").strip()
+            single_token = (source.get("MINERU_API_TOKEN") or "").strip()
             if single_token:
                 precise_providers.append(
                     MinerUProviderState(
@@ -150,16 +153,16 @@ def build_provider_pool_from_env(
     return MinerUProviderPool(
         precise_providers=precise_providers,
         force_lightweight=_coerce_bool(
-            os.getenv("MINERU_FORCE_LIGHTWEIGHT")
+            source.get("MINERU_FORCE_LIGHTWEIGHT")
             if force_lightweight is None
             else force_lightweight
         ),
     )
 
 
-def _collect_numbered_tokens() -> list[MinerUProviderState]:
+def _collect_numbered_tokens(source: Mapping[str, str]) -> list[MinerUProviderState]:
     providers: list[MinerUProviderState] = []
-    for env_name, env_value in sorted(os.environ.items()):
+    for env_name, env_value in sorted(source.items()):
         if not env_name.startswith("MINERU_API_TOKEN_"):
             continue
         suffix = env_name.removeprefix("MINERU_API_TOKEN_")
@@ -185,4 +188,3 @@ def _coerce_bool(value: object) -> bool:
     if value is None:
         return False
     return str(value).strip().lower() in {"1", "true", "yes", "on"}
-

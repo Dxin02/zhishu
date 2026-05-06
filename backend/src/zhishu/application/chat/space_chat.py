@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import json
+import inspect
 import uuid
 from dataclasses import asdict
 from typing import Any
@@ -63,7 +64,7 @@ async def chat_in_space(
     query: str,
     agent_loop: Any,
     kb_ids: list[str] | None = None,
-    top_k: int = 5,
+    top_k: int = 8,
     tags: list[str] | None = None,
     source_ids: list[str] | None = None,
     session_id: str | None = None,
@@ -157,7 +158,7 @@ async def chat_in_space_stream(
     agent_loop: Any,
     on_chunk,
     kb_ids: list[str] | None = None,
-    top_k: int = 5,
+    top_k: int = 8,
     tags: list[str] | None = None,
     source_ids: list[str] | None = None,
     session_id: str | None = None,
@@ -185,8 +186,9 @@ async def chat_in_space_stream(
         message=ChatMessage(role="user", content=query, created_at=now),
     )
 
-    if hasattr(agent_loop, "run_space_turn_stream"):
-        result = await agent_loop.run_space_turn_stream(
+    stream_runner = getattr(agent_loop, "run_space_turn_stream", None)
+    if stream_runner is not None and inspect.iscoroutinefunction(stream_runner):
+        result = await stream_runner(
             space_id=space_id,
             query=query,
             session_id=resolved_session_id,

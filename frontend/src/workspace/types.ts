@@ -9,7 +9,7 @@ import type {
   SetStateAction,
 } from "react";
 
-import type { ChatSession, Chunk, RetrieveHit, Source, Space } from "../api/types";
+import type { ChatSession, Chunk, PdfParserId, RetrieveHit, Source, Space } from "../api/types";
 
 export type ChatMessage = {
   id: string;
@@ -19,29 +19,52 @@ export type ChatMessage = {
   grounded?: boolean;
 };
 
-export type PendingUpload = {
+export type PendingUploadItem = {
   file: File;
   title: string;
 };
 
-export type ConfirmAction =
+export type PendingUpload = {
+  parserId: PdfParserId;
+  files: PendingUploadItem[];
+};
+
+export type UploadProgress = {
+  spaceId: string;
+  spaceName: string;
+  total: number;
+  completed: number;
+  uploadedCount: number;
+  failedCount: number;
+  currentFileName: string;
+  fileStatuses: Array<"pending" | "uploading" | "done" | "failed">;
+};
+
+export type EditorAction =
   | {
       kind: "space";
       targetId: string;
       title: string;
-      message: string;
+      subtitle: string;
+      name: string;
+      description: string;
+      deleteLabel: string;
     }
   | {
       kind: "session";
       targetId: string;
       title: string;
-      message: string;
+      subtitle: string;
+      name: string;
+      deleteLabel: string;
     }
   | {
       kind: "source";
       targetId: string;
       title: string;
-      message: string;
+      subtitle: string;
+      name: string;
+      deleteLabel: string;
     };
 
 export type ActivePane = "chat" | "library";
@@ -57,8 +80,8 @@ export type WorkspaceSidebarProps = {
   spaceForm: { name: string; description: string };
   spaces: Space[];
   onCreateSpace: (event: FormEvent) => void;
-  onDeleteSession: (sessionId: string) => void;
-  onDeleteSpace: (spaceId: string) => void;
+  onEditSession: (sessionId: string) => void;
+  onEditSpace: (spaceId: string) => void;
   onSelectDirectMode: () => void;
   onSelectSession: (sessionId: string) => void;
   onSelectSpace: (spaceId: string) => void;
@@ -113,11 +136,32 @@ export type WorkspaceLibraryPaneProps = {
   chunkRefs: MutableRefObject<Record<string, HTMLElement | null>>;
   onFocusRetrieveHit: (hit: RetrieveHit) => void;
   onHandlePdfSelected: (event: ChangeEvent<HTMLInputElement>) => void;
-  onDeleteSource: (sourceId: string) => void;
+  onEditSource: (sourceId: string) => void;
   onRetrieveQueryChange: (value: string) => void;
   onRunRetrievePreview: (event: FormEvent) => void;
   onSelectLibrarySource: (sourceId: string) => void;
   onTriggerUploadPicker: () => void;
   renderChunkPreview: (chunk: Chunk, spaceId: string) => ReactNode;
   renderRetrieveHitPreview: (hit: RetrieveHit) => ReactNode;
+};
+
+export type PdfUploadDialogProps = {
+  busy: boolean;
+  pendingUpload: PendingUpload | null;
+  uploadProgress: UploadProgress | null;
+  onChooseFiles: () => void;
+  onClose: () => void;
+  onImport: () => void;
+  onParserChange: (parserId: PdfParserId) => void;
+  onTitleChange: (index: number, title: string) => void;
+};
+
+export type EntityEditorDialogProps = {
+  action: EditorAction | null;
+  busy: boolean;
+  onChangeDescription: (value: string) => void;
+  onChangeName: (value: string) => void;
+  onClose: () => void;
+  onDelete: () => void;
+  onSave: () => void;
 };

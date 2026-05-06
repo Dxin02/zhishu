@@ -3,7 +3,9 @@ import {
   renderCitationPreview,
   renderRetrieveHitPreview,
 } from "./workspace/helpers";
-import { ConfirmDialog } from "./workspace/ConfirmDialog";
+import { EntityEditorDialog } from "./workspace/EntityEditorDialog";
+import { PdfUploadDialog } from "./workspace/PdfUploadDialog";
+import { UploadProgressWidget } from "./workspace/UploadProgressWidget";
 import { WorkspaceChatPane } from "./workspace/WorkspaceChatPane";
 import { WorkspaceHeader } from "./workspace/WorkspaceHeader";
 import { WorkspaceLibraryPane } from "./workspace/WorkspaceLibraryPane";
@@ -19,18 +21,20 @@ function App() {
     activeSpace,
     activeSpaceId,
     busy,
-    cancelConfirmAction,
+    changeEditorActionDescription,
+    changeEditorActionName,
     chunkPanelRef,
     chunkRefs,
+    closeEditorAction,
     clearNotice,
-    confirmAction,
-    confirmDeleteAction,
     createSpace,
     currentMessages,
-    deleteSession,
-    deleteSource,
-    deleteSpace,
+    deleteEditorAction,
     directMessages,
+    editSession,
+    editSource,
+    editSpace,
+    editorAction,
     expandedCitationMessages,
     fileInputRef,
     focusedChunkId,
@@ -40,6 +44,7 @@ function App() {
     loadWorkspace,
     notice,
     pendingUpload,
+    uploadProgress,
     focusRetrieveHit,
     retrieveHits,
     retrieveLoading,
@@ -50,6 +55,7 @@ function App() {
     selectLibrarySource,
     selectSession,
     selectSpace,
+    saveEditorAction,
     sessionId,
     sessions,
     setActivePane,
@@ -89,35 +95,16 @@ function App() {
       setNotice("先创建或选择一个 Space，再上传 PDF。");
       return;
     }
-    fileInputRef.current?.click();
+    if (uploadProgress) {
+      setNotice(`资料仍在后台导入：${uploadProgress.spaceName} · ${uploadProgress.completed}/${uploadProgress.total}`);
+      return;
+    }
+    setPendingUpload((current) => current ?? { parserId: "paper", files: [] });
   }
 
-  const pendingUploadSection = pendingUpload ? (
-    <section className="upload-draft library-upload-draft">
-      <div>
-        <span className="eyebrow">PDF Draft</span>
-        <h3>{pendingUpload.file.name}</h3>
-        <p>默认使用 `paper` parser。你可以改标题，然后直接导入并自动索引。</p>
-      </div>
-      <input
-        value={pendingUpload.title}
-        onChange={(event) =>
-          setPendingUpload((current) =>
-            current ? { ...current, title: event.target.value } : current,
-          )
-        }
-        placeholder="资料标题"
-      />
-      <div className="inline-actions">
-        <button disabled={busy === "upload"} onClick={() => void importPendingPdf()} type="button">
-          {busy === "upload" ? "导入中..." : "导入并创建索引"}
-        </button>
-        <button className="ghost-button" onClick={() => setPendingUpload(null)} type="button">
-          取消
-        </button>
-      </div>
-    </section>
-  ) : null;
+  function triggerPdfFilePicker() {
+    fileInputRef.current?.click();
+  }
 
   return (
     <div className="shell">
@@ -131,8 +118,8 @@ function App() {
         spaceForm={spaceForm}
         spaces={spaces}
         onCreateSpace={createSpace}
-        onDeleteSession={deleteSession}
-        onDeleteSpace={deleteSpace}
+        onEditSession={editSession}
+        onEditSpace={editSpace}
         onSelectDirectMode={selectDirectMode}
         onSelectSession={selectSession}
         onSelectSpace={selectSpace}
@@ -142,11 +129,39 @@ function App() {
       />
 
       <main className="workspace">
-        <ConfirmDialog
-          action={confirmAction}
-          busy={busy.startsWith("delete-")}
-          onCancel={cancelConfirmAction}
-          onConfirm={() => void confirmDeleteAction()}
+        <EntityEditorDialog
+          action={editorAction}
+          busy={busy.startsWith("edit-") || busy.startsWith("delete-")}
+          onChangeDescription={changeEditorActionDescription}
+          onChangeName={changeEditorActionName}
+          onClose={closeEditorAction}
+          onDelete={() => void deleteEditorAction()}
+          onSave={() => void saveEditorAction()}
+        />
+        <PdfUploadDialog
+          busy={busy === "upload"}
+          uploadProgress={uploadProgress}
+          onChooseFiles={triggerPdfFilePicker}
+          onClose={() => setPendingUpload(null)}
+          onImport={() => void importPendingPdf()}
+          onParserChange={(parserId) =>
+            setPendingUpload((current) =>
+              current ? { ...current, parserId } : current,
+            )
+          }
+          onTitleChange={(index, title) =>
+            setPendingUpload((current) =>
+              current
+                ? {
+                    ...current,
+                    files: current.files.map((entry, entryIndex) =>
+                      entryIndex === index ? { ...entry, title } : entry,
+                    ),
+                  }
+                : current,
+            )
+          }
+          pendingUpload={pendingUpload}
         />
 
         <WorkspaceHeader
@@ -164,6 +179,7 @@ function App() {
             </button>
           </div>
         ) : null}
+        <UploadProgressWidget progress={uploadProgress} />
 
         {activePane === "chat" ? (
           <WorkspaceChatPane
@@ -187,7 +203,7 @@ function App() {
             onStopChat={stopChat}
             onToggleCitationMessage={toggleCitationMessage}
             onTriggerUploadPicker={triggerUploadPicker}
-            pendingUploadSection={pendingUploadSection}
+            pendingUploadSection={null}
             renderCitationPreview={renderCitationPreview}
             sources={sources}
           />
@@ -199,14 +215,14 @@ function App() {
             chunkRefs={chunkRefs}
             fileInputRef={fileInputRef}
             focusedChunkId={focusedChunkId}
-            onDeleteSource={deleteSource}
+            onEditSource={editSource}
             onFocusRetrieveHit={focusRetrieveHit}
             onHandlePdfSelected={handlePdfSelected}
             onRetrieveQueryChange={setRetrieveQuery}
             onRunRetrievePreview={runRetrievePreview}
             onSelectLibrarySource={selectLibrarySource}
             onTriggerUploadPicker={triggerUploadPicker}
-            pendingUploadSection={pendingUploadSection}
+            pendingUploadSection={null}
             renderChunkPreview={renderChunkPreview}
             renderRetrieveHitPreview={renderRetrieveHitPreview}
             retrieveHits={retrieveHits}

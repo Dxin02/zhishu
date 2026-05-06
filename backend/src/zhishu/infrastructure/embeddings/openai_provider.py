@@ -1,7 +1,6 @@
-"""OpenAI Embedding 适配层。
+"""Embedding provider 适配层。
 
-这一层只解决“文本 -> 稠密向量”的外部服务调用问题，不处理 chunk、索引或检索策略。
-这样后续替换成本地 embedding、BGE、Qwen Embedding 时，只需要实现同一个接口。
+这一层只解决“输入 -> 稠密向量”的 provider 适配问题，不处理 chunk、索引或检索策略。
 """
 
 from __future__ import annotations
@@ -23,6 +22,76 @@ from . import EmbeddingInput, EmbeddingProvider
 
 class EmbeddingConfigurationError(RuntimeError):
     """Embedding provider 配置不完整或依赖缺失。"""
+
+
+def embedding_profile_from_env(*, env: dict[str, str] | None = None) -> dict[str, str]:
+    """解析当前 embedding 路线，不实例化真实模型。"""
+
+    source = env if env is not None else os.environ
+    provider_name = (source.get("ZHISHU_EMBEDDING_PROVIDER", "qwen3_vl_embedding") or "qwen3_vl_embedding").strip().lower()
+    if provider_name in {"qwen3_vl", "qwen3_vl_embedding"}:
+        model_name = (
+            source.get("ZHISHU_QWEN3_VL_MODEL_NAME")
+            or source.get("ZHISHU_EMBEDDING_MODEL")
+            or "Qwen/Qwen3-VL-Embedding-2B"
+        ).strip()
+        return {
+            "route": "multimodal",
+            "provider": "qwen3_vl_embedding",
+            "model": model_name,
+            "supports_multimodal": "true",
+        }
+    if provider_name == "gme_qwen2_vl":
+        model_name = (
+            source.get("ZHISHU_GME_MODEL_NAME")
+            or source.get("ZHISHU_EMBEDDING_MODEL")
+            or "Alibaba-NLP/gme-Qwen2-VL-2B-Instruct"
+        ).strip()
+        return {
+            "route": "multimodal",
+            "provider": "gme_qwen2_vl",
+            "model": model_name,
+            "supports_multimodal": "true",
+        }
+    model = (
+        source.get("ZHISHU_EMBEDDING_MODEL")
+        or source.get("RAGFLOW_DEFAULT_EMBEDDING_MODEL")
+        or source.get("OPENAI_EMBEDDING_MODEL")
+        or "text-embedding-3-small"
+    ).split("@", 1)[0].strip()
+    return {
+        "route": "text",
+        "provider": "openai",
+        "model": model,
+        "supports_multimodal": "false",
+    }
+
+
+def embedding_runtime_status_from_env(*, env: dict[str, str] | None = None) -> dict[str, str]:
+    """返回当前 embedding 路线的配置与运行时可用性。"""
+
+    profile = embedding_profile_from_env(env=env)
+    source = env if env is not None else os.environ
+    status = {
+        **profile,
+        "configured_device": "",
+        "available": "unknown",
+        "detail": "",
+    }
+    if profile["provider"] != "qwen3_vl_embedding":
+        status["available"] = "true"
+        return status
+
+    device = (source.get("ZHISHU_QWEN3_VL_DEVICE") or "cuda").strip().lower() or "cuda"
+    status["configured_device"] = device
+    try:
+        _validate_qwen3_vl_runtime(source, device=device)
+    except EmbeddingConfigurationError as exc:
+        status["available"] = "false"
+        status["detail"] = str(exc)
+        return status
+    status["available"] = "true"
+    return status
 
 
 class OpenAIEmbeddingProvider:
@@ -147,7 +216,7 @@ class Qwen3VLEmbeddingProvider:
         *,
         model: Any,
         model_name: str,
-        device: str = "cpu",
+        device: str = "cuda",
         query_prompt: str = "",
         batch_size: int = 2,
     ) -> None:
@@ -229,7 +298,7 @@ def build_embedding_provider_from_env(*, env: dict[str, str] | None = None) -> E
     # `env={}` 应表示“显式传入空环境”，不能因为空字典是假值就偷偷回退到进程环境。
     # 否则测试、评测脚本和真实运行会共享本地 `.env` 污染，导致结果不可复现。
     source = env if env is not None else os.environ
-    provider_name = (source.get("ZHISHU_EMBEDDING_PROVIDER", "openai") or "openai").strip().lower()
+    provider_name = (source.get("ZHISHU_EMBEDDING_PROVIDER", "qwen3_vl_embedding") or "qwen3_vl_embedding").strip().lower()
     if provider_name == "gme_qwen2_vl":
         return _build_gme_qwen2_vl_provider(source)
     if provider_name in {"qwen3_vl", "qwen3_vl_embedding"}:
@@ -344,8 +413,14 @@ def _build_qwen3_vl_provider(source: dict[str, str] | os._Environ[str]) -> Embed
     ).strip()
     if not model_name:
         raise EmbeddingConfigurationError("Missing ZHISHU_QWEN3_VL_MODEL_NAME for Qwen3-VL embeddings")
+    if not os.path.isdir(model_name):
+        raise EmbeddingConfigurationError(
+            "Qwen3-VL-Embedding-2B is not available locally. "
+            "Download the model first and set ZHISHU_QWEN3_VL_MODEL_NAME to the local directory."
+        )
     _ensure_hf_module_cache(source)
-    device = (source.get("ZHISHU_QWEN3_VL_DEVICE") or "cpu").strip() or "cpu"
+    device = (source.get("ZHISHU_QWEN3_VL_DEVICE") or "cuda").strip() or "cuda"
+    _validate_qwen3_vl_runtime(source, device=device)
     query_prompt = (source.get("ZHISHU_QWEN3_VL_QUERY_PROMPT") or "").strip()
     batch_size = int((source.get("ZHISHU_QWEN3_VL_BATCH_SIZE") or "2").strip() or "2")
     qwen3_embedder_cls = _load_qwen3_vl_embedder_class(model_name)
@@ -400,6 +475,36 @@ def _load_qwen3_vl_embedder_class(model_dir: str):
             f"Failed to import Qwen3VLEmbedder from {model_dir}"
         ) from exc
     return Qwen3VLEmbedder
+
+
+def _validate_qwen3_vl_runtime(
+    source: dict[str, str] | os._Environ[str],
+    *,
+    device: str,
+) -> None:
+    normalized_device = device.strip().lower() or "cuda"
+    if normalized_device not in {"cuda", "cpu"}:
+        raise EmbeddingConfigurationError(
+            f"Unsupported ZHISHU_QWEN3_VL_DEVICE '{device}'. Only 'cuda' and 'cpu' are supported."
+        )
+    if normalized_device != "cuda":
+        return
+    torch = _load_torch_module()
+    if not getattr(torch.cuda, "is_available", lambda: False)():
+        raise EmbeddingConfigurationError(
+            "Qwen3-VL-Embedding-2B requires CUDA when ZHISHU_QWEN3_VL_DEVICE=cuda, "
+            "but torch.cuda.is_available() is false."
+        )
+
+
+def _load_torch_module():
+    try:
+        import torch
+    except ImportError as exc:  # pragma: no cover
+        raise EmbeddingConfigurationError(
+            "torch is required for Qwen3-VL-Embedding-2B runtime validation"
+        ) from exc
+    return torch
 
 
 def _to_float(value: Any) -> float:

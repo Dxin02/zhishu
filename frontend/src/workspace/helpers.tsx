@@ -42,6 +42,12 @@ export function truncateText(value: string, limit: number) {
   return `${value.slice(0, limit - 1).trimEnd()}…`;
 }
 
+export function sourceSummary(source: Source) {
+  const summary = String(source.metadata.source_summary || "").trim();
+  if (summary) return truncateText(summary.replace(/\s+/g, " "), 280);
+  return "摘要尚未提取。后续会从文献 abstract 或开头段落自动回填。";
+}
+
 export function formatScore(score: unknown) {
   if (typeof score !== "number") return "score: -";
   return `score: ${score.toFixed(3)}`;

@@ -16,6 +16,18 @@ class QueryEnhancerConfigurationError(RuntimeError):
     """Raised when query enhancer config is invalid."""
 
 
+def query_enhancer_mode_from_env(*, env: dict[str, str] | None = None) -> str:
+    source = env if env is not None else os.environ
+    provider = (source.get("ZHISHU_QUERY_ENHANCER") or "auto").strip().lower()
+    if provider == "auto":
+        provider = "llm" if _has_openai_credentials(source) else "none"
+    if provider in {"", "none", "off"}:
+        return "passthrough"
+    if provider == "llm":
+        return "llm"
+    return f"invalid:{provider}"
+
+
 class PassthroughQueryEnhancer:
     def enhance(self, *, query: str) -> dict[str, Any]:
         normalized = " ".join((query or "").split()).strip() or query
