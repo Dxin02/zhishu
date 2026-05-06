@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import json
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass, field
 from typing import Any
@@ -25,6 +26,14 @@ class SpaceTurnResult:
     retrieval: dict[str, Any] = field(default_factory=dict)
     tool_traces: list[dict[str, Any]] = field(default_factory=list)
     summary: str = ""
+
+
+@dataclass(slots=True)
+class SpaceTurnRoute:
+    needs_retrieval: bool
+    is_followup: bool = False
+    standalone_query: str = ""
+    intent_type: str = "general"
 
 
 class ControlledAgentLoop:
@@ -113,11 +122,17 @@ class ControlledAgentLoop:
         tags: list[str] | None = None,
         source_ids: list[str] | None,
         retrieval_mode: str = "milvus",
-        top_k: int = 5,
+        top_k: int = 8,
     ) -> SpaceTurnResult:
         tool_definitions = self.tool_registry.list_tool_definitions()
         session_state = SessionSummary.from_text(session_summary)
-        if self._should_answer_directly(query):
+        route = await self._route_space_turn(
+            query=query,
+            history=history,
+            session_summary=session_summary,
+            tools=tool_definitions,
+        )
+        if not route.needs_retrieval:
             messages = self.context_builder.build_direct_space_messages(
                 space_id=space_id,
                 session_id=session_id,
@@ -139,10 +154,11 @@ class ControlledAgentLoop:
                 ),
             )
 
-        retrieval_query = self._build_retrieval_query(
+        retrieval_query = self._resolve_retrieval_query(
             query=query,
             history=history,
             session_summary=session_state,
+            route=route,
         )
         tool_result = await self.tool_registry.execute(
             "retrieve_knowledge",
@@ -212,11 +228,17 @@ class ControlledAgentLoop:
         tags: list[str] | None = None,
         source_ids: list[str] | None,
         retrieval_mode: str = "milvus",
-        top_k: int = 5,
+        top_k: int = 8,
     ) -> SpaceTurnResult:
         tool_definitions = self.tool_registry.list_tool_definitions()
         session_state = SessionSummary.from_text(session_summary)
-        if self._should_answer_directly(query):
+        route = await self._route_space_turn(
+            query=query,
+            history=history,
+            session_summary=session_summary,
+            tools=tool_definitions,
+        )
+        if not route.needs_retrieval:
             messages = self.context_builder.build_direct_space_messages(
                 space_id=space_id,
                 session_id=session_id,
@@ -238,10 +260,11 @@ class ControlledAgentLoop:
                 ),
             )
 
-        retrieval_query = self._build_retrieval_query(
+        retrieval_query = self._resolve_retrieval_query(
             query=query,
             history=history,
             session_summary=session_state,
+            route=route,
         )
         tool_result = await self.tool_registry.execute(
             "retrieve_knowledge",
@@ -296,6 +319,23 @@ class ControlledAgentLoop:
                 prior_summary=session_summary,
                 citations=citations,
             ),
+        )
+
+    def _resolve_retrieval_query(
+        self,
+        *,
+        query: str,
+        history: list[dict[str, Any]],
+        session_summary: SessionSummary,
+        route: SpaceTurnRoute,
+    ) -> str:
+        standalone_query = " ".join(route.standalone_query.split()).strip()
+        if standalone_query:
+            return standalone_query
+        return self._build_retrieval_query(
+            query=query,
+            history=history,
+            session_summary=session_summary,
         )
 
     def _build_retrieval_query(
@@ -364,12 +404,51 @@ class ControlledAgentLoop:
             return compacted
         return compacted[:limit].rstrip()
 
-    def _should_answer_directly(self, query: str) -> bool:
+    async def _route_space_turn(
+        self,
+        *,
+        query: str,
+        history: list[dict[str, Any]],
+        session_summary: str,
+        tools: list[dict[str, Any]],
+    ) -> SpaceTurnRoute:
         normalized = query.strip().lower()
         if not normalized:
-            return True
+            return SpaceTurnRoute(needs_retrieval=False, intent_type="continuation")
         direct_markers = ("好的", "继续", "ok", "继续吧", "明白", "收到")
-        return len(normalized) <= 12 and any(marker in normalized for marker in direct_markers)
+        if len(normalized) <= 8 and any(marker in normalized for marker in direct_markers):
+            return SpaceTurnRoute(needs_retrieval=False, intent_type="continuation")
+
+        messages = self.context_builder.build_route_messages(
+            query=query,
+            history=history,
+            session_summary=session_summary,
+            tools=tools,
+        )
+        decision = (await self.llm.complete(messages)).strip()
+        return self._parse_route_decision(query=query, content=decision)
+
+    def _parse_route_decision(self, *, query: str, content: str) -> SpaceTurnRoute:
+        try:
+            payload = json.loads(content)
+        except json.JSONDecodeError:
+            lowered = content.lower()
+            if "direct_continue" in lowered:
+                return SpaceTurnRoute(needs_retrieval=False, intent_type="continuation")
+            return SpaceTurnRoute(needs_retrieval=True, standalone_query="", intent_type="fact_lookup")
+
+        needs_retrieval = bool(payload.get("needs_retrieval", True))
+        standalone_query = " ".join(str(payload.get("standalone_query") or "").split()).strip()
+        intent_type = str(payload.get("intent_type") or "general").strip() or "general"
+        is_followup = bool(payload.get("is_followup", False))
+        if not standalone_query and needs_retrieval:
+            standalone_query = query
+        return SpaceTurnRoute(
+            needs_retrieval=needs_retrieval,
+            is_followup=is_followup,
+            standalone_query=standalone_query,
+            intent_type=intent_type,
+        )
 
     def _summarize_session(
         self,

@@ -20,7 +20,9 @@ from zhishu.api.schemas import (
     SourceImportRequest,
     SourceIndexResponse,
     SourceResponse,
+    SourceUpdateRequest,
 )
+from zhishu.application.ingestion.source_summary import ensure_source_summary
 from zhishu.application.ingestion.source_import import (
     import_source as run_source_import,
 )
@@ -49,7 +51,7 @@ async def list_space_sources(
 ) -> list[SourceResponse]:
     if store.get_space(space_id) is None:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Space not found")
-    return [_source_response(source) for source in store.list_sources(space_id=space_id)]
+    return [_source_response(source, store=store) for source in store.list_sources(space_id=space_id)]
 
 
 @router.get("/kbs/{kb_id}/sources", response_model=list[SourceResponse])
@@ -60,7 +62,7 @@ async def list_kb_sources(
     kb = store.get_kb(kb_id)
     if kb is None:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="KB not found")
-    return [_source_response(source) for source in store.list_sources(kb_id=kb_id)]
+    return [_source_response(source, store=store) for source in store.list_sources(kb_id=kb_id)]
 
 
 @router.post("/kbs/{kb_id}/sources/import", response_model=SourceResponse, status_code=status.HTTP_201_CREATED)
@@ -101,7 +103,7 @@ async def import_source(
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(exc)) from exc
     except RuntimeError as exc:
         raise HTTPException(status_code=status.HTTP_502_BAD_GATEWAY, detail=str(exc)) from exc
-    return _source_response(source)
+    return _source_response(source, store=store)
 
 
 @router.post(
@@ -151,7 +153,7 @@ async def upload_pdf_source(
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(exc)) from exc
     except RuntimeError as exc:
         raise HTTPException(status_code=status.HTTP_502_BAD_GATEWAY, detail=str(exc)) from exc
-    return _source_response(source)
+    return _source_response(source, store=store)
 
 
 @router.get("/sources/{source_id}", response_model=SourceResponse)
@@ -162,7 +164,22 @@ async def get_source(
     source = store.get_source(source_id)
     if source is None:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Source not found")
-    return _source_response(source)
+    return _source_response(source, store=store)
+
+
+@router.patch("/sources/{source_id}", response_model=SourceResponse)
+async def update_source(
+    source_id: str,
+    payload: SourceUpdateRequest,
+    store: FileStore = Depends(get_file_store),
+) -> SourceResponse:
+    source = store.update_source(
+        source_id=source_id,
+        title=payload.title.strip() if isinstance(payload.title, str) else None,
+    )
+    if source is None:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Source not found")
+    return _source_response(source, store=store)
 
 
 @router.delete("/sources/{source_id}", status_code=status.HTTP_204_NO_CONTENT)
@@ -265,7 +282,9 @@ async def get_source_asset(
     return FileResponse(path)
 
 
-def _source_response(source: Source) -> SourceResponse:
+def _source_response(source: Source, *, store: FileStore | None = None) -> SourceResponse:
+    if store is not None:
+        source = ensure_source_summary(store=store, source=source)
     payload = asdict(source)
     payload["source_type"] = source.source_type.value
     payload["status"] = source.status.value

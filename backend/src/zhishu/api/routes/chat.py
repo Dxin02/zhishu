@@ -5,7 +5,7 @@ from typing import Any
 from fastapi import APIRouter, Depends, HTTPException, status
 from fastapi.responses import StreamingResponse
 
-from zhishu.api.dependencies import get_agent_loop, get_file_store
+from zhishu.api.dependencies import get_agent_loop, get_direct_agent_loop, get_file_store
 from zhishu.api.schemas import (
     ChatRequest,
     ChatSessionDetailResponse,
@@ -28,7 +28,7 @@ router = APIRouter(tags=["chat"])
 @router.post("/chat")
 async def direct_chat(
     payload: DirectChatRequest,
-    agent_loop=Depends(get_agent_loop),
+    agent_loop=Depends(get_direct_agent_loop),
 ) -> dict[str, Any]:
     answer = await agent_loop.process_direct(
         content=payload.query,
@@ -43,7 +43,7 @@ async def direct_chat(
 @router.post("/chat/stream")
 async def direct_chat_stream(
     payload: DirectChatRequest,
-    agent_loop=Depends(get_agent_loop),
+    agent_loop=Depends(get_direct_agent_loop),
 ) -> StreamingResponse:
     async def event_stream():
         queue: asyncio.Queue[dict[str, Any]] = asyncio.Queue()

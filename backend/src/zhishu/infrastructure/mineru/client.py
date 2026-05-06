@@ -84,13 +84,14 @@ class PreciseMinerUClient:
         *,
         base_url: str,
         token: str,
+        user_token: str | None = None,
         transport: MinerUTransport | None = None,
         timeout: float = 120.0,
         poll_interval: float = 2.0,
     ) -> None:
         self.api_root = _normalize_api_root(base_url)
         self.token = token
-        self.user_token = os.getenv("MINERU_USER_TOKEN", "").strip() or "zhishu-local"
+        self.user_token = (user_token or "").strip() or "zhishu-local"
         self.transport = transport or HttpxMinerUTransport()
         self.timeout = timeout
         self.poll_interval = poll_interval
@@ -432,16 +433,17 @@ class MinerUOrchestrator:
     def __init__(
         self,
         *,
+        base_url: str | None = None,
         pool: MinerUProviderPool | None = None,
         precise_client_factory: Callable[[str], PreciseMinerUClient] | None = None,
         lightweight_client: LightweightMinerUClient | None = None,
     ) -> None:
         self.pool = pool or build_provider_pool_from_env()
-        base_url = os.getenv("MINERU_BASE_URL", "https://mineru.net")
+        resolved_base_url = (base_url or "").strip() or "https://mineru.net"
         self.precise_client_factory = precise_client_factory or (
-            lambda token: PreciseMinerUClient(base_url=base_url, token=token)
+            lambda token: PreciseMinerUClient(base_url=resolved_base_url, token=token)
         )
-        self.lightweight_client = lightweight_client or LightweightMinerUClient(base_url=base_url)
+        self.lightweight_client = lightweight_client or LightweightMinerUClient(base_url=resolved_base_url)
 
     def parse_pdf(self, path: Path) -> dict[str, Any]:
         selection = self.pool.select(source_kind="pdf")
@@ -509,12 +511,19 @@ def build_mineru_parser_from_env(
         or None
     )
     pool = build_provider_pool_from_env(
+        env=source,
         api_token=api_token,
         force_lightweight=force_lightweight,
     )
+    user_token = (source.get("MINERU_USER_TOKEN") or "").strip() or None
     return MinerUOrchestrator(
+        base_url=base_url,
         pool=pool,
-        precise_client_factory=lambda token: PreciseMinerUClient(base_url=base_url, token=token),
+        precise_client_factory=lambda token: PreciseMinerUClient(
+            base_url=base_url,
+            token=token,
+            user_token=user_token,
+        ),
         lightweight_client=LightweightMinerUClient(base_url=base_url),
     ).parse_pdf
 

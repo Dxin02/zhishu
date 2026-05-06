@@ -24,8 +24,8 @@ class Settings(BaseSettings):
     ]
     cors_origin_regex: str = r"^https?://(127\.0\.0\.1|localhost)(:\d+)?$"
     llm_provider: str = "openai"
-    embedding_provider: str = "openai"
-    embedding_model: str = "text-embedding-3-small"
+    embedding_provider: str = "qwen3_vl_embedding"
+    embedding_model: str = "Qwen/Qwen3-VL-Embedding-2B"
     vectorstore: str = "milvus"
     milvus_uri: str = ".zhishu/milvus_lite.db"
     pdf_parser_backend: str = "mineru_local_service"

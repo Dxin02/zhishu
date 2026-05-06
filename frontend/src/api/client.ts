@@ -5,10 +5,12 @@ import type {
   ChatSessionDetail,
   Chunk,
   DirectChatHistoryItem,
+  PdfParserId,
   RetrieveHit,
   RetrievePreviewResponse,
   Source,
   Space,
+  WorkspacePdfUploadResponse,
   WorkspaceOverview,
 } from "./types";
 
@@ -94,6 +96,13 @@ export class ZhishuApiClient {
     return this.request<Space>("/spaces", { method: "POST", body: payload });
   }
 
+  updateSpace(spaceId: string, payload: { name?: string; description?: string }) {
+    return this.request<Space>(`/spaces/${encodeURIComponent(spaceId)}`, {
+      method: "PATCH",
+      body: payload,
+    });
+  }
+
   deleteSpace(spaceId: string) {
     return this.request<void>(`/spaces/${encodeURIComponent(spaceId)}`, { method: "DELETE" });
   }
@@ -117,7 +126,7 @@ export class ZhishuApiClient {
       title: string;
       uri?: string | null;
       content?: string | null;
-      parser_id?: "naive" | "book" | "paper";
+      parser_id?: PdfParserId;
       tags?: string[];
       metadata?: Record<string, string>;
     },
@@ -132,7 +141,7 @@ export class ZhishuApiClient {
     kbId: string,
     payload: {
       title: string;
-      parser_id: "naive" | "book" | "paper";
+      parser_id: PdfParserId;
       file: File;
     },
   ) {
@@ -157,15 +166,24 @@ export class ZhishuApiClient {
   async uploadWorkspacePdfSource(
     spaceId: string,
     payload: {
-      title: string;
-      parser_id: "naive" | "book" | "paper";
-      file: File;
+      parser_id: PdfParserId;
+      files: Array<{
+        file: File;
+        title: string;
+      }>;
     },
   ) {
     const body = new FormData();
-    body.set("title", payload.title);
-    body.set("parser_id", payload.parser_id);
-    body.set("file", payload.file);
+    body.set(
+      "upload_manifest",
+      JSON.stringify({
+        parser_id: payload.parser_id,
+        titles: payload.files.map((entry) => entry.title),
+      }),
+    );
+    payload.files.forEach((entry) => {
+      body.append("files", entry.file);
+    });
 
     const response = await this.fetcher(
       this.url(`/workspaces/${encodeURIComponent(spaceId)}/sources/upload-pdf`),
@@ -177,7 +195,7 @@ export class ZhishuApiClient {
     if (!response.ok) {
       throw await this.toApiError(response);
     }
-    return (await response.json()) as WorkspaceOverview;
+    return (await response.json()) as WorkspacePdfUploadResponse;
   }
 
   chat(
@@ -250,6 +268,13 @@ export class ZhishuApiClient {
     );
   }
 
+  updateWorkspaceChatSession(spaceId: string, sessionId: string, payload: { title?: string }) {
+    return this.request<ChatSession>(
+      `/workspaces/${encodeURIComponent(spaceId)}/chat/sessions/${encodeURIComponent(sessionId)}`,
+      { method: "PATCH", body: payload },
+    );
+  }
+
   listSourceChunks(sourceId: string) {
     return this.request<Chunk[]>(`/sources/${encodeURIComponent(sourceId)}/chunks`);
   }
@@ -257,6 +282,13 @@ export class ZhishuApiClient {
   listWorkspaceSourceChunks(spaceId: string, sourceId: string) {
     return this.request<Chunk[]>(
       `/workspaces/${encodeURIComponent(spaceId)}/sources/${encodeURIComponent(sourceId)}/chunks`,
+    );
+  }
+
+  updateWorkspaceSource(spaceId: string, sourceId: string, payload: { title?: string }) {
+    return this.request<Source>(
+      `/workspaces/${encodeURIComponent(spaceId)}/sources/${encodeURIComponent(sourceId)}`,
+      { method: "PATCH", body: payload },
     );
   }
 

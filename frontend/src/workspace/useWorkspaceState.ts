@@ -2,9 +2,9 @@ import { useEffect, useRef, useState } from "react";
 import type { ChangeEvent, FormEvent } from "react";
 
 import { api, ApiError } from "../api/client";
-import type { ChatSession, Chunk, RetrieveHit, Source, Space } from "../api/types";
+import type { ChatSession, Chunk, PdfParserId, RetrieveHit, Source, Space } from "../api/types";
 import { errorMessage, parseStoredCitations } from "./helpers";
-import type { ActivePane, ChatMessage, ConfirmAction, PendingUpload } from "./types";
+import type { ActivePane, ChatMessage, EditorAction, PendingUpload, UploadProgress } from "./types";
 
 export function activeSpaceStorageKey() {
   return "zhishu-active-space";
@@ -32,6 +32,7 @@ export function useWorkspaceState() {
   const [spaceMessages, setSpaceMessages] = useState<ChatMessage[]>([]);
   const [sessionId, setSessionId] = useState("");
   const [pendingUpload, setPendingUpload] = useState<PendingUpload | null>(null);
+  const [uploadProgress, setUploadProgress] = useState<UploadProgress | null>(null);
   const [busy, setBusy] = useState("");
   const [retrieveQuery, setRetrieveQuery] = useState("");
   const [retrieveHits, setRetrieveHits] = useState<RetrieveHit[]>([]);
@@ -42,10 +43,11 @@ export function useWorkspaceState() {
   const [sourceChunksLoading, setSourceChunksLoading] = useState(false);
   const [focusedChunkId, setFocusedChunkId] = useState("");
   const [expandedCitationMessages, setExpandedCitationMessages] = useState<Record<string, boolean>>({});
-  const [confirmAction, setConfirmAction] = useState<ConfirmAction | null>(null);
+  const [editorAction, setEditorAction] = useState<EditorAction | null>(null);
 
   const fileInputRef = useRef<HTMLInputElement | null>(null);
   const noticeTimerRef = useRef<number | null>(null);
+  const activeSpaceIdRef = useRef("");
   const chunkRefs = useRef<Record<string, HTMLElement | null>>({});
   const chunkPanelRef = useRef<HTMLDivElement | null>(null);
 
@@ -77,6 +79,10 @@ export function useWorkspaceState() {
     if (!activeSpaceId || !sessionId) return;
     void restoreSession(activeSpaceId, sessionId);
   }, [activeSpaceId, sessionId]);
+
+  useEffect(() => {
+    activeSpaceIdRef.current = activeSpaceId;
+  }, [activeSpaceId]);
 
   useEffect(() => {
     if (!activeSourceId) {
@@ -210,14 +216,17 @@ export function useWorkspaceState() {
     }
   }
 
-  function deleteSpace(spaceId: string) {
+  function editSpace(spaceId: string) {
     const target = spaces.find((space) => space.space_id === spaceId);
     if (!target) return;
-    setConfirmAction({
+    setEditorAction({
       kind: "space",
       targetId: spaceId,
-      title: `删除 Space「${target.name}」`,
-      message: "该 Space 下的资料、索引和历史会话都会一起删除，这个操作无法撤销。",
+      title: `编辑 Space「${target.name}」`,
+      subtitle: "可以修改标题和简介，或删除整个 Space。",
+      name: target.name,
+      description: target.description,
+      deleteLabel: "删除这个 Space",
     });
   }
 
@@ -249,7 +258,6 @@ export function useWorkspaceState() {
       setNotice(errorMessage(error));
     } finally {
       setBusy("");
-      setConfirmAction(null);
     }
   }
 
@@ -281,15 +289,17 @@ export function useWorkspaceState() {
     setNotice("已切换到新会话。下一次发送会创建新的 session。");
   }
 
-  function deleteSession(nextSessionId: string) {
+  function editSession(nextSessionId: string) {
     if (!activeSpaceId) return;
     const target = sessions.find((session) => session.session_id === nextSessionId);
     if (!target) return;
-    setConfirmAction({
+    setEditorAction({
       kind: "session",
       targetId: nextSessionId,
-      title: `删除会话「${target.title || nextSessionId}」`,
-      message: "该会话里的问答和依据会一起删除，这个操作无法撤销。",
+      title: `编辑会话「${target.title || nextSessionId}」`,
+      subtitle: "可以修改会话标题，或删除该会话。",
+      name: target.title || "",
+      deleteLabel: "删除这个会话",
     });
   }
 
@@ -310,7 +320,6 @@ export function useWorkspaceState() {
       setNotice(errorMessage(error));
     } finally {
       setBusy("");
-      setConfirmAction(null);
     }
   }
 
@@ -321,15 +330,17 @@ export function useWorkspaceState() {
     setActivePane("chat");
   }
 
-  function deleteSource(sourceId: string) {
+  function editSource(sourceId: string) {
     if (!activeSpaceId) return;
     const target = sources.find((source) => source.source_id === sourceId);
     if (!target) return;
-    setConfirmAction({
+    setEditorAction({
       kind: "source",
       targetId: sourceId,
-      title: `删除资料「${target.title}」`,
-      message: "该资料的原文、切块和向量索引都会一起删除，这个操作无法撤销。",
+      title: `编辑资料「${target.title}」`,
+      subtitle: "可以修改资料标题，或删除该资料及其索引。",
+      name: target.title,
+      deleteLabel: "删除这份资料",
     });
   }
 
@@ -350,17 +361,19 @@ export function useWorkspaceState() {
       setNotice(errorMessage(error));
     } finally {
       setBusy("");
-      setConfirmAction(null);
     }
   }
 
   function handlePdfSelected(event: ChangeEvent<HTMLInputElement>) {
-    const file = event.target.files?.[0] ?? null;
-    if (!file) return;
-    setPendingUpload({
-      file,
-      title: inferTitleFromFilename(file.name),
-    });
+    const files = Array.from(event.target.files ?? []);
+    if (!files.length) return;
+    setPendingUpload((current) => ({
+      parserId: current?.parserId || "paper",
+      files: files.map((file) => ({
+        file,
+        title: inferTitleFromFilename(file.name),
+      })),
+    }));
     event.target.value = "";
   }
 
@@ -369,34 +382,109 @@ export function useWorkspaceState() {
       setNotice("当前没有可用资料空间，无法导入 PDF。");
       return;
     }
-    if (!pendingUpload.title.trim()) {
-      setNotice("请输入资料标题。");
+    if (pendingUpload.files.some((entry) => !entry.title.trim())) {
+      setNotice("每份 PDF 都需要标题。");
       return;
     }
     setBusy("upload");
     try {
-      const workspace = await api.uploadWorkspacePdfSource(activeSpaceId, {
-        title: pendingUpload.title.trim(),
-        parser_id: "paper",
-        file: pendingUpload.file,
-      });
-      setSources(workspace.sources);
-      setSessions(workspace.sessions);
-      setSpaces((current) =>
-        current.map((space) => (space.space_id === activeSpaceId ? workspace.space : space)),
-      );
-      setActiveSourceId((current) => {
-        if (current && workspace.sources.some((source) => source.source_id === current)) {
-          return current;
-        }
-        return workspace.sources[0]?.source_id ?? "";
-      });
+      const targetSpaceId = activeSpaceId;
+      const targetSpaceName =
+        spaces.find((space) => space.space_id === targetSpaceId)?.name
+        || activeSpace?.name
+        || "当前 Space";
+      const total = pendingUpload.files.length;
+      let latestResult = null;
+      let uploadedCount = 0;
+      let failedCount = 0;
+      const fileStatuses: UploadProgress["fileStatuses"] = pendingUpload.files.map(() => "pending");
       setPendingUpload(null);
-      setActivePane("library");
-      setNotice("PDF 已导入并开始自动解析、切块和索引。");
+
+      setUploadProgress({
+        spaceId: targetSpaceId,
+        spaceName: targetSpaceName,
+        total,
+        completed: 0,
+        uploadedCount: 0,
+        failedCount: 0,
+        currentFileName: pendingUpload.files[0]?.file.name ?? "",
+        fileStatuses: [...fileStatuses],
+      });
+
+      const uploadedSourceIds: string[] = [];
+      for (const [index, entry] of pendingUpload.files.entries()) {
+        fileStatuses[index] = "uploading";
+        setUploadProgress({
+          spaceId: targetSpaceId,
+          spaceName: targetSpaceName,
+          total,
+          completed: index,
+          uploadedCount,
+          failedCount,
+          currentFileName: entry.file.name,
+          fileStatuses: [...fileStatuses],
+        });
+
+        const result = await api.uploadWorkspacePdfSource(targetSpaceId, {
+          parser_id: pendingUpload.parserId,
+          files: [
+            {
+              file: entry.file,
+              title: entry.title.trim(),
+            },
+          ],
+        });
+        latestResult = result;
+
+        if (result.uploaded.length > 0) {
+          fileStatuses[index] = "done";
+          uploadedCount += result.uploaded.length;
+          uploadedSourceIds.push(...result.uploaded.map((item) => item.source_id).filter(Boolean) as string[]);
+        } else {
+          fileStatuses[index] = "failed";
+          failedCount += 1;
+        }
+
+        setSpaces((current) =>
+          current.map((space) => (space.space_id === targetSpaceId ? result.space : space)),
+        );
+        if (activeSpaceIdRef.current === targetSpaceId) {
+          setSources(result.sources);
+          setSessions(result.sessions);
+        }
+        setUploadProgress({
+          spaceId: targetSpaceId,
+          spaceName: targetSpaceName,
+          total,
+          completed: index + 1,
+          uploadedCount,
+          failedCount,
+          currentFileName: entry.file.name,
+          fileStatuses: [...fileStatuses],
+        });
+      }
+
+      if (!latestResult) {
+        throw new Error("上传没有返回结果");
+      }
+
+      const firstUploadedSourceId = uploadedSourceIds[0] ?? "";
+      if (activeSpaceIdRef.current === targetSpaceId) {
+        setActiveSourceId(firstUploadedSourceId || (latestResult.sources[0]?.source_id ?? ""));
+      }
+      if (failedCount > 0) {
+        setNotice(
+          `已导入 ${uploadedCount} 份 PDF，失败 ${failedCount} 份。`,
+        );
+      } else {
+        setNotice(
+          `已导入 ${uploadedCount} 份 PDF，并开始按 ${describeParserId(latestResult.parser_id)} 策略自动解析、切块和索引。`,
+        );
+      }
     } catch (error) {
       setNotice(errorMessage(error));
     } finally {
+      setUploadProgress(null);
       setBusy("");
     }
   }
@@ -467,22 +555,99 @@ export function useWorkspaceState() {
     setNotice("");
   }
 
-  async function confirmDeleteAction() {
-    if (!confirmAction) return;
-    if (confirmAction.kind === "space") {
-      await performDeleteSpace(confirmAction.targetId);
-      return;
-    }
-    if (confirmAction.kind === "session") {
-      await performDeleteSession(confirmAction.targetId);
-      return;
-    }
-    await performDeleteSource(confirmAction.targetId);
+  function closeEditorAction() {
+    if (busy.startsWith("edit-") || busy.startsWith("delete-")) return;
+    setEditorAction(null);
   }
 
-  function cancelConfirmAction() {
-    if (busy.startsWith("delete-")) return;
-    setConfirmAction(null);
+  function changeEditorActionName(value: string) {
+    setEditorAction((current) => (current ? { ...current, name: value } : current));
+  }
+
+  function changeEditorActionDescription(value: string) {
+    setEditorAction((current) =>
+      current && current.kind === "space"
+        ? { ...current, description: value }
+        : current,
+    );
+  }
+
+  async function saveEditorAction() {
+    if (!editorAction) return;
+    if (editorAction.kind === "space") {
+      if (!editorAction.name.trim()) {
+        setNotice("Space 名称不能为空。");
+        return;
+      }
+      setBusy("edit-space");
+      try {
+        const updated = await api.updateSpace(editorAction.targetId, {
+          name: editorAction.name.trim(),
+          description: editorAction.description.trim(),
+        });
+        setSpaces((current) =>
+          current.map((space) => (space.space_id === updated.space_id ? updated : space)),
+        );
+        setEditorAction(null);
+        setNotice("Space 已更新。");
+      } catch (error) {
+        setNotice(errorMessage(error));
+      } finally {
+        setBusy("");
+      }
+      return;
+    }
+    if (editorAction.kind === "session") {
+      if (!activeSpaceId) return;
+      setBusy("edit-session");
+      try {
+        const updated = await api.updateWorkspaceChatSession(activeSpaceId, editorAction.targetId, {
+          title: editorAction.name.trim(),
+        });
+        setSessions((current) =>
+          current.map((session) => (session.session_id === updated.session_id ? updated : session)),
+        );
+        setEditorAction(null);
+        setNotice("会话标题已更新。");
+      } catch (error) {
+        setNotice(errorMessage(error));
+      } finally {
+        setBusy("");
+      }
+      return;
+    }
+    if (!activeSpaceId) return;
+    setBusy("edit-source");
+    try {
+      const updated = await api.updateWorkspaceSource(activeSpaceId, editorAction.targetId, {
+        title: editorAction.name.trim(),
+      });
+      setSources((current) =>
+        current.map((source) => (source.source_id === updated.source_id ? updated : source)),
+      );
+      setEditorAction(null);
+      setNotice("资料标题已更新。");
+    } catch (error) {
+      setNotice(errorMessage(error));
+    } finally {
+      setBusy("");
+    }
+  }
+
+  async function deleteEditorAction() {
+    if (!editorAction) return;
+    if (editorAction.kind === "space") {
+      await performDeleteSpace(editorAction.targetId);
+      setEditorAction(null);
+      return;
+    }
+    if (editorAction.kind === "session") {
+      await performDeleteSession(editorAction.targetId);
+      setEditorAction(null);
+      return;
+    }
+    await performDeleteSource(editorAction.targetId);
+    setEditorAction(null);
   }
 
   return {
@@ -491,16 +656,17 @@ export function useWorkspaceState() {
     activeSpace,
     activeSpaceId,
     busy,
-    cancelConfirmAction,
     chunkPanelRef,
     chunkRefs,
+    changeEditorActionDescription,
+    changeEditorActionName,
     clearNotice,
-    confirmAction,
-    confirmDeleteAction,
     createSpace,
-    deleteSession,
-    deleteSource,
-    deleteSpace,
+    deleteEditorAction,
+    editSession,
+    editSource,
+    editSpace,
+    editorAction,
     currentMessages,
     directMessages,
     expandedCitationMessages,
@@ -512,6 +678,7 @@ export function useWorkspaceState() {
     loadWorkspace,
     notice,
     pendingUpload,
+    uploadProgress,
     focusRetrieveHit,
     retrieveHits,
     retrieveLoading,
@@ -522,6 +689,7 @@ export function useWorkspaceState() {
     selectLibrarySource,
     selectSession,
     selectSpace,
+    saveEditorAction,
     sessionId,
     sessions,
     setActivePane,
@@ -541,5 +709,12 @@ export function useWorkspaceState() {
     spaces,
     startNewSession,
     toggleCitationMessage,
+    closeEditorAction,
   };
+}
+
+function describeParserId(parserId: PdfParserId) {
+  if (parserId === "paper") return "paper";
+  if (parserId === "book") return "book";
+  return "naive";
 }

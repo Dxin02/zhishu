@@ -88,6 +88,7 @@ export function WorkspaceChatPane({
         <input
           accept="application/pdf,.pdf"
           className="hidden-input"
+          multiple
           onChange={onHandlePdfSelected}
           ref={fileInputRef}
           type="file"

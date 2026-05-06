@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import re
 from typing import Any, Awaitable, Callable
 
 from zhishu.application.retrieval.preview import preview_space_retrieval
@@ -40,11 +41,22 @@ def select_citations(preview: dict[str, Any], *, top_k: int) -> list[dict[str, A
     )
     selected: list[dict[str, Any]] = []
     seen_chunk_ids: set[str] = set()
+    seen_source_section_roles: set[tuple[str, str]] = set()
     for row in rows:
         if _should_skip_citation_row(row):
             continue
+        judge_role = str(row.get("judge_role") or "").strip().lower()
+        if judge_role == "noise":
+            continue
         chunk_id = str(row.get("chunk_id") or "").strip()
         if not chunk_id or chunk_id in seen_chunk_ids:
+            continue
+        source_id = str(row.get("source_id") or "").strip()
+        section_role = _citation_section_role(row)
+        source_section_key = (source_id, section_role)
+        if judge_role and source_id and section_role and section_role != "body" and source_section_key in seen_source_section_roles:
+            continue
+        if judge_role and _is_low_information_gain_row(row=row, selected=selected):
             continue
         seen_chunk_ids.add(chunk_id)
         selected.append(
@@ -61,17 +73,26 @@ def select_citations(preview: dict[str, Any], *, top_k: int) -> list[dict[str, A
                 "metadata": dict(row.get("metadata") or {}),
             }
         )
-        if len(selected) >= max(min(top_k, 4), 1):
+        if judge_role and source_id and section_role and section_role != "body":
+            seen_source_section_roles.add(source_section_key)
+        if len(selected) >= max(min(top_k, 8), 1):
             break
     return selected
 
 
 def _citation_snippet(row: dict[str, Any]) -> str:
     text = str(row.get("text") or row.get("snippet") or "").strip()
-    return text[:900]
+    return text[:1400]
 
 
 def _citation_rank(row: dict[str, Any], *, query_analysis: dict[str, Any]) -> float:
+    judge_role = str(row.get("judge_role") or "").strip().lower()
+    judge_score = float(row.get("judge_score", 0.0) or 0.0)
+    if judge_role:
+        role_priority = _citation_judge_role_priority(judge_role)
+        base = float(row.get("rerank_score", row.get("score", 0.0)) or 0.0)
+        return role_priority * 10.0 + judge_score * 2.0 + base * 0.05
+
     text = " ".join(
         str(part)
         for part in (
@@ -104,7 +125,89 @@ def _citation_rank(row: dict[str, Any], *, query_analysis: dict[str, Any]) -> fl
     section_bonus = 0.06 if any(section in text for section in ("result", "experiment", "模型", "instruct")) else 0.0
     media_bonus = _citation_media_bonus(query=query, row=row, text=text)
     section_prior = _citation_section_prior(query=query, row=row, text=text)
-    return base + raw_score * 0.05 + keyword_bonus + numeric_bonus + section_bonus + media_bonus + section_prior
+    same_source_bonus = _citation_source_bonus(row=row, query_analysis=query_analysis)
+    parent_bonus = _expanded_parent_bonus(row=row)
+    return base + raw_score * 0.05 + keyword_bonus + numeric_bonus + section_bonus + media_bonus + section_prior + same_source_bonus + parent_bonus
+
+
+def _citation_source_bonus(*, row: dict[str, Any], query_analysis: dict[str, Any]) -> float:
+    rewritten_query = str(query_analysis.get("rewritten_query") or "").lower()
+    title = str(row.get("title") or "").lower()
+    if not rewritten_query or not title:
+        return 0.0
+    for token in rewritten_query.split():
+        normalized = token.strip("?:,.-_()[]{}")
+        if len(normalized) < 4:
+            continue
+        if normalized in title:
+            return 0.18
+    return 0.0
+
+
+def _expanded_parent_bonus(*, row: dict[str, Any]) -> float:
+    if row.get("expanded_from_children"):
+        return 0.14
+    child_ids = row.get("source_child_ids") or []
+    if isinstance(child_ids, list) and len(child_ids) >= 2:
+        return 0.1
+    return 0.0
+
+
+def _citation_judge_role_priority(role: str) -> int:
+    if role == "primary":
+        return 4
+    if role == "contrast":
+        return 3
+    if role == "supplemental":
+        return 2
+    if role == "noise":
+        return 0
+    return 1
+
+
+def _citation_section_role(row: dict[str, Any]) -> str:
+    joined = " ".join(str(item) for item in (row.get("section_path") or [])).lower()
+    if "abstract" in joined:
+        return "abstract"
+    if "introduction" in joined:
+        return "introduction"
+    if any(token in joined for token in ("background", "motivation", "overview", "problem")):
+        return "background"
+    if "conclusion" in joined:
+        return "conclusion"
+    if any(token in joined for token in ("result", "results", "experiment", "ablation", "benchmark", "performance")):
+        return "results"
+    if any(token in joined for token in ("appendix", "references", "acknowledgements", "limitations", "environment details")):
+        return "details"
+    return "body"
+
+
+def _is_low_information_gain_row(
+    *,
+    row: dict[str, Any],
+    selected: list[dict[str, Any]],
+) -> bool:
+    source_id = str(row.get("source_id") or "").strip()
+    if not source_id:
+        return False
+    current_tokens = _citation_text_tokens(str(row.get("text") or row.get("snippet") or ""))
+    if len(current_tokens) < 5:
+        return False
+    for item in selected:
+        if str(item.get("source_id") or "").strip() != source_id:
+            continue
+        existing_tokens = _citation_text_tokens(str(item.get("text") or item.get("snippet") or ""))
+        if len(existing_tokens) < 5:
+            continue
+        overlap = len(current_tokens & existing_tokens) / max(len(current_tokens | existing_tokens), 1)
+        if overlap >= 0.72:
+            return True
+    return False
+
+
+def _citation_text_tokens(text: str) -> set[str]:
+    lowered = (text or "").lower()
+    return {token for token in re.findall(r"[a-z0-9_]+", lowered) if token}
 
 
 def _asks_for_number_or_comparison(query: str) -> bool:
@@ -201,37 +304,6 @@ def _is_problem_query(query: str) -> bool:
     return any(token in query for token in ("什么问题", "解决什么", "瓶颈", "痛点"))
 
 
-def select_related_hits(
-    preview: dict[str, Any],
-    *,
-    citations: list[dict[str, Any]],
-    limit: int = 2,
-) -> list[dict[str, Any]]:
-    selected_ids = {str(item.get("chunk_id") or "") for item in citations}
-    primary_section = list((citations[0].get("section_path") or [])) if citations else []
-    related: list[dict[str, Any]] = []
-    for key in ("reranked_hits", "sparse_hits", "dense_hits"):
-        for row in preview.get(key) or []:
-            chunk_id = str(row.get("chunk_id") or "").strip()
-            if not chunk_id or chunk_id in selected_ids:
-                continue
-            row_section = list(row.get("section_path") or [])
-            if primary_section and row_section != primary_section:
-                continue
-            related.append(
-                {
-                    "chunk_id": chunk_id,
-                    "title": row.get("title", ""),
-                    "section_path": row_section,
-                    "snippet": row.get("snippet", ""),
-                    "score": row.get("score", 0.0),
-                }
-            )
-            if len(related) >= limit:
-                return related
-    return related
-
-
 def _should_skip_citation_row(row: dict[str, Any]) -> bool:
     section_path = " ".join(str(item) for item in (row.get("section_path") or []))
     snippet = str(row.get("snippet") or row.get("text") or "")
@@ -295,11 +367,9 @@ def build_retrieve_knowledge_executor(
             reranker=reranker,
         )
         citations = select_citations(preview, top_k=top_k)
-        related_hits = select_related_hits(preview, citations=citations, limit=2)
         return {
             "rewritten_query": preview.get("rewritten_query", query),
             "citations": citations,
-            "related_hits": related_hits,
             "retrieval": preview_to_retrieval(preview, citations),
             "preview": preview,
         }

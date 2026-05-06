@@ -1,3 +1,7 @@
+<p align="center">
+  <img src="./docs/assets/zhishu-logo.jpg" alt="知枢 Zhishu logo" width="360" />
+</p>
+
 # 知枢 Zhishu
 
 知枢是一个面向资料学习场景的本地知识库与证据化问答系统。
@@ -134,9 +138,9 @@ ZHISHU_EMBEDDING_PROVIDER=openai
 ZHISHU_EMBEDDING_MODEL=text-embedding-3-small
 ```
 
-### 当前推荐 baseline 配置
+### 两条 embedding 路线
 
-在最小配置基础上，改成：
+当前默认路线：多模态 `Qwen3-VL-Embedding-2B`
 
 ```env
 OPENAI_API_KEY=your_api_key
@@ -156,9 +160,26 @@ ZHISHU_RERANKER=auto
 
 说明：
 
-- `ZHISHU_QUERY_ENHANCER=auto`：检测到 `OPENAI_API_KEY` 后自动启用 LLM query enhancement
-- `ZHISHU_RERANKER=auto`：检测到 `OPENAI_API_KEY` 后自动启用 LLM judge rerank
-- `ZHISHU_EMBEDDING_PROVIDER=qwen3_vl_embedding`：启用当前推荐的多模态 embedding 链路
+- 这条路线是当前项目唯一默认 baseline。
+- 如果本地缺少 `Qwen3-VL-Embedding-2B` 模型目录，后端会直接报错并提示先下载，不再静默回退到 text-only。
+
+如果你要显式切到文本路线，再手动改成：
+
+```env
+OPENAI_API_KEY=your_api_key
+OPENAI_BASE_URL=your_openai_compatible_base_url
+ZHISHU_LLM_PROVIDER=openai
+ZHISHU_LLM_MODEL=your_chat_model
+
+ZHISHU_EMBEDDING_PROVIDER=openai
+ZHISHU_EMBEDDING_MODEL=text-embedding-3-small
+
+ZHISHU_QUERY_ENHANCER=auto
+ZHISHU_RERANKER=auto
+```
+
+- 这条路线只使用文本 embedding。
+- 不建议和已有多模态向量索引混用在同一个 RAG 项目里。
 
 ## 3. 启动 MinerU
 
@@ -201,6 +222,14 @@ http://127.0.0.1:8000
 ```bash
 curl http://127.0.0.1:8000/api/health
 ```
+
+`/api/health` 会同时返回当前 embedding 路线是否在运行时可用：
+
+- `embedding_available`
+- `embedding_configured_device`
+- `embedding_detail`
+
+如果你配置了 `ZHISHU_QWEN3_VL_DEVICE=cuda`，但当前机器的 `torch.cuda.is_available()` 为 `false`，后端会直接报错，不再静默落到 CPU。
 
 ## 5. 启动前端
 

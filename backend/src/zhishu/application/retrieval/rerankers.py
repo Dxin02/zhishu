@@ -24,6 +24,16 @@ class RerankerConfigurationError(RuntimeError):
     """Raised when reranker config is invalid or unavailable."""
 
 
+def reranker_mode_from_env(*, env: dict[str, str] | None = None) -> str:
+    source = env if env is not None else os.environ
+    provider = (source.get("ZHISHU_RERANKER") or "auto").strip().lower()
+    if provider == "auto":
+        provider = "llm_judge" if _has_openai_credentials(source) else "heuristic"
+    if provider in {"heuristic", "llm_judge"}:
+        return provider
+    return f"invalid:{provider}"
+
+
 class HeuristicReranker:
     def rerank(
         self,
@@ -64,7 +74,11 @@ class LLMJudgeReranker:
             key=lambda item: float(item.get("score", 0.0) or 0.0),
             reverse=True,
         )
-        judge_candidates = _select_judge_candidates(ranked_candidates=ranked_candidates, limit=self.candidate_limit)
+        judge_candidates = _select_judge_candidates(
+            query=query,
+            ranked_candidates=ranked_candidates,
+            limit=self.candidate_limit,
+        )
         response = self.client.chat.completions.create(
             model=self.model,
             messages=_judge_messages(
@@ -76,7 +90,7 @@ class LLMJudgeReranker:
             temperature=0,
         )
         content = str(response.choices[0].message.content or "").strip()
-        ranking, parsed = _parse_judge_response(content)
+        ranking, parsed, role_by_index = _parse_judge_response(content)
         score_by_index = {
             int(item["index"]): float(item["score"])
             for item in parsed
@@ -91,6 +105,7 @@ class LLMJudgeReranker:
             payload["judge_score"] = judge_score
             payload["rerank_score"] = judge_score
             payload["judge_rank"] = rank_by_index.get(index)
+            payload["judge_role"] = role_by_index.get(index, "supplemental")
             reranked.append(payload)
 
         selected_ids = {str(candidate.get("chunk_id") or "") for candidate in judge_candidates}
@@ -104,15 +119,16 @@ class LLMJudgeReranker:
             payload["judge_score"] = None
             payload["rerank_score"] = float(payload.get("score", 0.0) or 0.0) * 0.001
             payload["judge_rank"] = None
+            payload["judge_role"] = None
             reranked.append(payload)
 
         reranked.sort(
             key=lambda item: (
-                -(int(item.get("judge_rank")) if item.get("judge_rank") is not None else 10_000),
-                float(item.get("rerank_score", 0.0) or 0.0),
-                float(item.get("score", 0.0) or 0.0),
+                -_judge_role_priority(item.get("judge_role")),
+                int(item.get("judge_rank")) if item.get("judge_rank") is not None else 10_000,
+                -float(item.get("rerank_score", 0.0) or 0.0),
+                -float(item.get("score", 0.0) or 0.0),
             ),
-            reverse=True,
         )
         return reranked
 
@@ -141,7 +157,6 @@ def build_reranker_from_env(*, env: dict[str, str] | None = None) -> Reranker:
         source.get("ZHISHU_RERANK_MODEL")
         or source.get("ZHISHU_LLM_MODEL")
         or source.get("OPENAI_MODEL")
-        or "gpt-4o-mini"
     ).strip()
     candidate_limit = int(source.get("ZHISHU_RERANK_CANDIDATE_LIMIT") or 12)
     max_text_chars = int(source.get("ZHISHU_RERANK_MAX_TEXT_CHARS") or 1400)
@@ -164,6 +179,7 @@ def _judge_messages(
     candidates: list[dict[str, Any]],
     max_text_chars: int,
 ) -> list[dict[str, str]]:
+    comparison_subjects = _comparison_subjects(query)
     payload = []
     for index, candidate in enumerate(candidates):
         metadata = dict(candidate.get("metadata") or {})
@@ -181,6 +197,11 @@ def _judge_messages(
                 ),
                 "page_no": candidate.get("page_no"),
                 "base_score": round(float(candidate.get("score", 0.0) or 0.0), 4),
+                "title_match_subjects": [
+                    subject
+                    for subject in comparison_subjects
+                    if subject.lower() in str(candidate.get("title") or "").lower()
+                ],
                 "text": _prepare_candidate_text(
                     candidate=candidate,
                     max_text_chars=max_text_chars,
@@ -191,7 +212,7 @@ def _judge_messages(
     instructions = (
         "你正在为一个基于事实的问答系统对检索候选内容进行相关性重排序。\n\n"
         "任务：\n"
-        "根据每个候选内容对用户查询的“直接回答程度”进行评分，分数范围为 0.0 到 1.0。\n\n"
+        "根据每个候选内容对用户查询的“直接回答程度”进行评分，分数范围为 0.0 到 1.0，并把候选划分进最终证据集合。\n\n"
         "评分原则：\n"
         "- 0.9-1.0：候选内容能够直接、明确回答查询，包含核心定义、问题、动机、瓶颈、限制或结论。\n"
         "- 0.7-0.89：候选内容与查询高度相关，但回答不够完整，或需要少量上下文补充。\n"
@@ -206,16 +227,24 @@ def _judge_messages(
         "2. 对于询问“结果如何”“性能如何”“对比如何”“表格/图中说明什么”的查询：\n"
         "   - 优先选择实际的表格、图表、图片块，或直接解释这些图表/表格结论的内容块。\n"
         "   - 仅提到图表/表格但没有提供其内容或结论的文本块应降分。\n"
+        "   - 如果问题是在比较 A 和 B，请优先找到分别定义或概述 A、B 的主证据，再选择真正支持比较差异的证据。\n"
+        "   - 对只提供附录细节、局部实现限制、环境配置而没有直接支撑差异总结的内容降分。\n"
         "3. 不要仅因为候选内容包含查询关键词就给高分。必须判断它是否真正回答了查询。\n"
         "4. 如果候选内容依赖缺失的上下文，例如只出现“this problem”“our method”但没有说明具体问题或方法，应降低评分。\n"
         "5. 必须为每个候选都返回一个分数，不允许漏项。\n"
         "6. 同一查询下，优先按“是否直接回答”排序，而不是按候选原始检索分数排序。\n\n"
+        "7. 请显式区分最终证据角色：\n"
+        "   - primary_evidence：直接回答当前问题的主证据。\n"
+        "   - contrast_evidence：当问题涉及比较时，用于对比的证据。\n"
+        "   - supplemental_evidence：补充上下文但不是主证据。\n"
+        "   - noise：虽有表面相关性，但不应进入最终回答证据包的内容。\n"
+        "8. 如果问题主语明显是某篇论文、某个方法或某个系统，优先保持主证据与该主语同源；其他论文除非承担对比角色，否则不要放进 primary_evidence。\n\n"
         "你需要先自行判断 query_type，可选值为：problem_definition、media_evidence、result_comparison、general。\n"
-        "然后基于你判断出的 query_type 进行排序和打分。\n\n"
+        "然后基于你判断出的 query_type 进行排序、打分和证据分组。\n\n"
         "输出要求：\n"
         "仅返回严格 JSON，不要包含解释、Markdown 或多余文本。\n\n"
         "输出格式：\n"
-        "{\"query_type\":\"problem_definition\",\"ranking\":[0,1],\"scores\":[{\"index\":0,\"score\":0.91},{\"index\":1,\"score\":0.32}]}"
+        "{\"query_type\":\"problem_definition\",\"ranking\":[0,1],\"scores\":[{\"index\":0,\"score\":0.91},{\"index\":1,\"score\":0.32}],\"primary_evidence\":[0],\"contrast_evidence\":[],\"supplemental_evidence\":[1],\"noise\":[]}"
     )
     return [
         {"role": "system", "content": instructions},
@@ -225,6 +254,7 @@ def _judge_messages(
                 {
                     "query": query,
                     "query_keywords": query_keywords,
+                    "comparison_subjects": comparison_subjects,
                     "candidates": payload,
                 },
                 ensure_ascii=False,
@@ -233,7 +263,7 @@ def _judge_messages(
     ]
 
 
-def _parse_judge_response(content: str) -> tuple[list[int], list[dict[str, Any]]]:
+def _parse_judge_response(content: str) -> tuple[list[int], list[dict[str, Any]], dict[int, str]]:
     try:
         payload = json.loads(content)
     except json.JSONDecodeError as exc:
@@ -243,16 +273,48 @@ def _parse_judge_response(content: str) -> tuple[list[int], list[dict[str, Any]]
     if not isinstance(scores, list):
         raise RerankerConfigurationError("llm_judge response missing scores list")
     normalized_ranking = [int(item) for item in ranking if isinstance(item, int)]
-    return normalized_ranking, [item for item in scores if isinstance(item, dict)]
+    return (
+        normalized_ranking,
+        [item for item in scores if isinstance(item, dict)],
+        _parse_evidence_roles(payload),
+    )
+
+
+def _parse_evidence_roles(payload: dict[str, Any]) -> dict[int, str]:
+    role_by_index: dict[int, str] = {}
+    for role_name in ("primary_evidence", "contrast_evidence", "supplemental_evidence", "noise"):
+        items = payload.get(role_name) or []
+        if not isinstance(items, list):
+            continue
+        normalized_role = role_name.removesuffix("_evidence")
+        for item in items:
+            if isinstance(item, int):
+                role_by_index[item] = normalized_role
+    return role_by_index
+
+
+def _judge_role_priority(value: Any) -> int:
+    role = str(value or "").strip().lower()
+    if role == "primary":
+        return 4
+    if role == "contrast":
+        return 3
+    if role == "supplemental":
+        return 2
+    if role == "noise":
+        return 0
+    return 1
 
 
 def _select_judge_candidates(
     *,
+    query: str,
     ranked_candidates: list[dict[str, Any]],
     limit: int,
 ) -> list[dict[str, Any]]:
     selected: list[dict[str, Any]] = []
     seen_ids: set[str] = set()
+    comparison_subjects = _comparison_subjects_from_candidates(query=query, candidates=ranked_candidates)
 
     def extend(predicate) -> None:
         if len(selected) >= limit:
@@ -267,6 +329,16 @@ def _select_judge_candidates(
             seen_ids.add(chunk_id)
             if len(selected) >= limit:
                 return
+
+    if comparison_subjects:
+        for subject in comparison_subjects:
+            extend(lambda candidate, subject=subject: _matches_subject_definition_candidate(candidate, subject))
+        extend(_mentions_results_or_comparison)
+        extend(_is_media_candidate)
+        extend(_is_conclusion_candidate)
+        extend(lambda candidate: _candidate_modality(candidate) == "text" and _section_role(candidate) != "details")
+        extend(lambda _candidate: True)
+        return selected[:limit]
 
     extend(_is_definition_section_candidate)
     extend(_mentions_problem_motivation)
@@ -371,3 +443,48 @@ def _mentions_results_or_comparison(candidate: dict[str, Any]) -> bool:
     text = _prepare_candidate_text(candidate=candidate, max_text_chars=600).lower()
     markers = ("speedup", "improvement", "compare", "compared", "result", "benchmark", "eagle")
     return any(marker in text for marker in markers)
+
+
+def _comparison_subjects(query: str) -> list[str]:
+    text = " ".join((query or "").split()).strip()
+    if not text:
+        return []
+    patterns = [
+        r"how is\s+(.+?)\s+different from\s+(.+?)\??$",
+        r"compare\s+(.+?)\s+and\s+(.+?)\??$",
+        r"difference between\s+(.+?)\s+and\s+(.+?)\??$",
+        r"(.+?)\s+vs\.?\s+(.+?)\??$",
+    ]
+    lowered = text.lower()
+    for pattern in patterns:
+        match = re.search(pattern, lowered, re.IGNORECASE)
+        if not match:
+            continue
+        spans = [match.span(1), match.span(2)]
+        subjects = [text[start:end].strip(" ?.,") for start, end in spans]
+        return [subject for subject in subjects if subject]
+    return []
+
+
+def _comparison_subjects_from_candidates(*, query: str, candidates: list[dict[str, Any]]) -> list[str]:
+    subjects = _comparison_subjects(query)
+    if subjects:
+        return subjects
+    titles = [str(candidate.get("title") or "").strip() for candidate in candidates[:6]]
+    unique = []
+    seen = set()
+    for title in titles:
+        if not title or title in seen:
+            continue
+        seen.add(title)
+        unique.append(title)
+    return unique[:2]
+
+
+def _matches_subject_definition_candidate(candidate: dict[str, Any], subject: str) -> bool:
+    title = str(candidate.get("title") or "").lower()
+    text = _prepare_candidate_text(candidate=candidate, max_text_chars=500).lower()
+    normalized = subject.lower()
+    if normalized not in title and normalized not in text:
+        return False
+    return _section_role(candidate) in {"abstract", "introduction", "background", "conclusion"}

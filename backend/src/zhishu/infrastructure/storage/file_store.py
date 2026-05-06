@@ -9,6 +9,7 @@ from pathlib import Path
 from typing import Any, TypeVar
 
 from zhishu.core.ids import new_id
+from zhishu.core.time import utc_now
 from zhishu.domain.chunks import Chunk
 from zhishu.domain.documents import DocumentBlock, NormalizedDocument
 from zhishu.domain.jobs import IngestJob, IngestJobAttempt, IngestParseMode, IngestStage
@@ -81,6 +82,24 @@ class FileStore:
             if payload.get("space_id") == space_id:
                 job_path.unlink()
         return True
+
+    def update_space(
+        self,
+        *,
+        space_id: str,
+        name: str | None = None,
+        description: str | None = None,
+    ) -> Space | None:
+        space = self.get_space(space_id)
+        if space is None:
+            return None
+        if name is not None:
+            space.name = name
+        if description is not None:
+            space.description = description
+        space.updated_at = utc_now()
+        self.save_space(space)
+        return space
 
     def save_kb(self, kb: KB) -> None:
         kb_dir = self._kb_dir(space_id=kb.space_id, kb_id=kb.kb_id)
@@ -195,6 +214,21 @@ class FileStore:
             if payload.get("source_id") == source_id:
                 job_path.unlink()
         return deleted
+
+    def update_source(
+        self,
+        *,
+        source_id: str,
+        title: str | None = None,
+    ) -> Source | None:
+        source = self.get_source(source_id)
+        if source is None:
+            return None
+        if title is not None:
+            source.title = title
+        source.updated_at = utc_now()
+        self.save_source(source)
+        return source
 
     def write_document_artifacts(
         self,
@@ -366,6 +400,22 @@ class FileStore:
             return False
         shutil.rmtree(session_dir)
         return True
+
+    def update_space_chat_session(
+        self,
+        *,
+        space_id: str,
+        session_id: str,
+        title: str | None = None,
+    ) -> ChatSession | None:
+        session = self.get_space_chat_session(space_id, session_id)
+        if session is None:
+            return None
+        if title is not None:
+            session.title = title
+        session.updated_at = utc_now()
+        self.save_space_chat_session(session)
+        return session
 
     def _space_chat_session_dir(self, space_id: str, session_id: str) -> Path:
         return self.spaces_dir / space_id / "chat" / session_id

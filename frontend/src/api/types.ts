@@ -8,6 +8,8 @@ export type KB = {
   updated_at: string;
 };
 
+export type PdfParserId = "naive" | "book" | "paper";
+
 export type Space = {
   space_id: string;
   name: string;
@@ -122,4 +124,17 @@ export type WorkspaceOverview = {
   space: Space;
   sources: Source[];
   sessions: ChatSession[];
+};
+
+export type WorkspacePdfUploadItem = {
+  filename: string;
+  title: string;
+  source_id?: string | null;
+  error?: string | null;
+};
+
+export type WorkspacePdfUploadResponse = WorkspaceOverview & {
+  parser_id: PdfParserId;
+  uploaded: WorkspacePdfUploadItem[];
+  failed: WorkspacePdfUploadItem[];
 };

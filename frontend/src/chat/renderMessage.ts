@@ -11,7 +11,7 @@ function stripSourceMarkers(value: string) {
   return value
     .replace(/\[来源[：:][^[\]]+\]/g, "")
     .replace(/【来源[：:][^【】]+】/g, "")
-    .replace(/\s{2,}/g, " ")
+    .replace(/[ \t]{2,}/g, " ")
     .trim();
 }
 
@@ -23,6 +23,29 @@ function renderInline(value: string) {
 }
 
 function renderTableBlock(lines: string[]) {
+  const markdownRows = lines
+    .map((line) => line.trim())
+    .filter(Boolean)
+    .map((line) =>
+      line
+        .replace(/^\|/, "")
+        .replace(/\|$/, "")
+        .split("|")
+        .map((cell) => escapeHtml(cell.trim())),
+    );
+
+  if (
+    markdownRows.length >= 2 &&
+    markdownRows[1]?.every((cell) => /^:?-{3,}:?$/.test(cell.replace(/&amp;/g, "&")))
+  ) {
+    const [head, _separator, ...body] = markdownRows;
+    const headerHtml = `<tr>${head.map((cell) => `<th>${renderInline(cell)}</th>`).join("")}</tr>`;
+    const bodyHtml = body
+      .map((row) => `<tr>${row.map((cell) => `<td>${renderInline(cell)}</td>`).join("")}</tr>`)
+      .join("");
+    return `<div class="md-table"><table><thead>${headerHtml}</thead><tbody>${bodyHtml}</tbody></table></div>`;
+  }
+
   const rows = lines
     .map((line) => {
       const cells = [...line.matchAll(/<td>(.*?)<\/td>/g)].map((match) => escapeHtml(match[1] ?? ""));
@@ -48,7 +71,7 @@ export function renderMessageHtml(markdown: string) {
   const output: string[] = [];
   let inCodeBlock = false;
   let codeLines: string[] = [];
-  let inList = false;
+  let listType: "ul" | "ol" | null = null;
   let inTable = false;
   let tableLines: string[] = [];
   let paragraphLines: string[] = [];
@@ -60,9 +83,9 @@ export function renderMessageHtml(markdown: string) {
   };
 
   const flushList = () => {
-    if (!inList) return;
-    output.push("</ul>");
-    inList = false;
+    if (!listType) return;
+    output.push(`</${listType}>`);
+    listType = null;
   };
 
   const flushCodeBlock = () => {
@@ -97,7 +120,12 @@ export function renderMessageHtml(markdown: string) {
       continue;
     }
 
-    if (line.includes("<td>") && line.includes("</td>")) {
+    const trimmedLine = line.trim();
+
+    if (
+      (line.includes("<td>") && line.includes("</td>")) ||
+      (trimmedLine.startsWith("|") && trimmedLine.includes("|"))
+    ) {
       flushParagraph();
       flushList();
       inTable = true;
@@ -117,18 +145,48 @@ export function renderMessageHtml(markdown: string) {
     }
 
     const escapedLine = escapeHtml(line);
-    const listMatch = escapedLine.match(/^\s*[-*]\s+(.+)$/);
-    if (listMatch) {
+
+    if (/^\s*---+\s*$/.test(trimmedLine) || /^\s*\*\*\*+\s*$/.test(trimmedLine)) {
       flushParagraph();
-      if (!inList) {
-        output.push("<ul>");
-        inList = true;
-      }
-      output.push(`<li>${renderInline(listMatch[1])}</li>`);
+      flushList();
+      output.push("<hr />");
       continue;
     }
 
-    if (inList) {
+    const headingMatch = escapedLine.match(/^\s*(#{1,4})\s+(.+)$/);
+    if (headingMatch) {
+      flushParagraph();
+      flushList();
+      const level = headingMatch[1].length;
+      output.push(`<h${level}>${renderInline(headingMatch[2].trim())}</h${level}>`);
+      continue;
+    }
+
+    const unorderedListMatch = escapedLine.match(/^\s*[-*]\s+(.+)$/);
+    if (unorderedListMatch) {
+      flushParagraph();
+      if (listType !== "ul") {
+        flushList();
+        output.push("<ul>");
+        listType = "ul";
+      }
+      output.push(`<li>${renderInline(unorderedListMatch[1])}</li>`);
+      continue;
+    }
+
+    const orderedListMatch = escapedLine.match(/^\s*\d+\.\s+(.+)$/);
+    if (orderedListMatch) {
+      flushParagraph();
+      if (listType !== "ol") {
+        flushList();
+        output.push("<ol>");
+        listType = "ol";
+      }
+      output.push(`<li>${renderInline(orderedListMatch[1])}</li>`);
+      continue;
+    }
+
+    if (listType) {
       flushList();
     }
 

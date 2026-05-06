@@ -3,7 +3,7 @@ from dataclasses import asdict
 from fastapi import APIRouter, Depends, HTTPException, Request, Response, status
 
 from zhishu.api.dependencies import get_file_store, get_vector_store
-from zhishu.api.schemas import KBResponse, SpaceCreateRequest, SpaceResponse
+from zhishu.api.schemas import KBResponse, SpaceCreateRequest, SpaceResponse, SpaceUpdateRequest
 from zhishu.domain.spaces import Space
 from zhishu.infrastructure.storage.file_store import FileStore
 from zhishu.infrastructure.vectorstore.milvus import MilvusConfigurationError
@@ -46,6 +46,26 @@ async def get_space(
     store: FileStore = Depends(get_file_store),
 ) -> SpaceResponse:
     space = store.get_space(space_id)
+    if space is None:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Space not found")
+    default_kb = store.get_default_kb(space_id)
+    return SpaceResponse(
+        **asdict(space),
+        default_kb=_kb_response(default_kb) if default_kb else None,
+    )
+
+
+@router.patch("/spaces/{space_id}", response_model=SpaceResponse)
+async def update_space(
+    space_id: str,
+    payload: SpaceUpdateRequest,
+    store: FileStore = Depends(get_file_store),
+) -> SpaceResponse:
+    space = store.update_space(
+        space_id=space_id,
+        name=payload.name.strip() if isinstance(payload.name, str) else None,
+        description=payload.description.strip() if isinstance(payload.description, str) else None,
+    )
     if space is None:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Space not found")
     default_kb = store.get_default_kb(space_id)
